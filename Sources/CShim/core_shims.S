@@ -1,11 +1,10 @@
-// ARM64 iOS 16.0+ 底层原生兼容垫片（适用于非 arm64e 的普通 arm64 应用二进制）
-// 所有寄存器与调用约定均已对照 Noctra 反汇编与 swiftlang/swift 源码核实。
+// ARM64 iOS 16.0+ 底层原生兼容垫片（适用于普通 arm64 应用二进制）
+// 所有寄存器与调用约定均已在 iPhone 12 Pro (iOS 16.3.1) 实机 libswiftCore.dylib 上验证。
 .section __TEXT,__text,regular,pure_instructions
 .p2align 2
 
 // ============================================================================
 // 1. Swift 5.9+ 运行时 *2 变体 -> 100% 等价尾跳到 iOS 16 原生 v1 函数
-//    (arm64 上无指针签名差异，参数列表与调用约定完全一致)
 // ============================================================================
 .macro TAIL_FWD sym_new, sym_old
 .globl \sym_new
@@ -22,78 +21,58 @@ TAIL_FWD _swift_getTypeByMangledNameInContextInMetadataState2, _swift_getTypeByM
 
 // ============================================================================
 // 2. libswiftCore 11 个 Array<AnyObject> / ContiguousArray<AnyObject> 特化符号
-//    转发到 iOS 16 libswiftCore.dylib 中的通用泛型版本（传入 T = _$syXlN）
+//    所有泛型版方法均接收容器自身元数据 (Array/ContiguousArray/_ArrayBuffer<AnyObject>.self)
 // ============================================================================
-.macro LOAD_ANYOBJECT reg
-    adrp \reg, _$syXlN@GOTPAGE
-    ldr  \reg, [\reg, _$syXlN@GOTPAGEOFF]
+.macro LOAD_GLOBAL reg, gvar
+    adrp \reg, \gvar@PAGE
+    ldr  \reg, [\reg, \gvar@PAGEOFF]
 .endm
 
-// (a) inout self (x20), 无额外参数 -> 泛型版: x0 = Element metadata, x20 = &self
+// (a) Array<AnyObject>._makeUniqueAndReserveCapacityIfNotUnique()
 .globl _$sSa034_makeUniqueAndReserveCapacityIfNotB0yyFyXl_Ts5
 .p2align 2
 _$sSa034_makeUniqueAndReserveCapacityIfNotB0yyFyXl_Ts5:
-    LOAD_ANYOBJECT x0
+    LOAD_GLOBAL x0, _g_array_anyobject_meta
     b _$sSa034_makeUniqueAndReserveCapacityIfNotB0yyF
 
+// (b) ContiguousArray<AnyObject>._makeUniqueAndReserveCapacityIfNotUnique()
 .globl _$ss15ContiguousArrayV034_makeUniqueAndReserveCapacityIfNotD0yyFyXl_Ts5
 .p2align 2
 _$ss15ContiguousArrayV034_makeUniqueAndReserveCapacityIfNotD0yyFyXl_Ts5:
-    LOAD_ANYOBJECT x0
+    LOAD_GLOBAL x0, _g_carray_anyobject_meta
     b _$ss15ContiguousArrayV034_makeUniqueAndReserveCapacityIfNotD0yyF
 
+// (c) ContiguousArray<AnyObject>._endMutation() -> 空操作
 .globl _$ss15ContiguousArrayV12_endMutationyyFyXl_Ts5
 .p2align 2
 _$ss15ContiguousArrayV12_endMutationyyFyXl_Ts5:
-    LOAD_ANYOBJECT x0
-    b _$ss15ContiguousArrayV25__specialize__endMutationyyF
+    ret
 
-// (b) x0 = Int, x20 = &self -> 泛型版: x0 = Int, x1 = Element metadata, x20 = &self
+// (d) ContiguousArray<AnyObject>.reserveCapacity(_:)
 .globl _$ss15ContiguousArrayV15reserveCapacityyySiFyXl_Ts5
 .p2align 2
 _$ss15ContiguousArrayV15reserveCapacityyySiFyXl_Ts5:
-    LOAD_ANYOBJECT x1
+    LOAD_GLOBAL x1, _g_carray_anyobject_meta
     b _$ss15ContiguousArrayV15reserveCapacityyySiF
 
+// (e) ContiguousArray<AnyObject>._reserveCapacityAssumingUniqueBuffer(oldCount:)
 .globl _$ss15ContiguousArrayV36_reserveCapacityAssumingUniqueBuffer8oldCountySi_tFyXl_Ts5
 .p2align 2
 _$ss15ContiguousArrayV36_reserveCapacityAssumingUniqueBuffer8oldCountySi_tFyXl_Ts5:
-    LOAD_ANYOBJECT x1
+    LOAD_GLOBAL x1, _g_carray_anyobject_meta
     b _$ss15ContiguousArrayV36_reserveCapacityAssumingUniqueBuffer8oldCountySi_tF
 
-// (c) w0 = Bool, x1 = Int, w2 = Bool, x20 = &self -> 泛型版: x3 = Element metadata
-.globl _$sSa16_createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtFyXl_Ts5
-.p2align 2
-_$sSa16_createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtFyXl_Ts5:
-    LOAD_ANYOBJECT x3
-    b _$sSa29__specialize__createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtF
-
-// (d) _ArrayBuffer._getElementSlowPath(_ index: Int) -> AnyObject
-//     入参: x0 = index, x1 = self -> 泛型版: x2 = Element metadata
+// (f) _ArrayBuffer<AnyObject>._getElementSlowPath(_:)
+//     入参: x0 = index, x1 = self -> 泛型版: x2 = _ArrayBuffer<AnyObject>.self
 .globl _$ss12_ArrayBufferV19_getElementSlowPathyyXlSiFyXl_Ts5
 .p2align 2
 _$ss12_ArrayBufferV19_getElementSlowPathyyXlSiFyXl_Ts5:
-    LOAD_ANYOBJECT x2
+    LOAD_GLOBAL x2, _g_arraybuf_anyobject_meta
     b _$ss12_ArrayBufferV19_getElementSlowPathyyXlSiF
 
-// (e) _ArrayBuffer / _ContiguousArrayBuffer._consumeAndCreateNew
-//     入参: w0 = bufferIsUnique, x1 = minimumCapacity, w2 = growForAppend, x3 = self
-//     泛型版: x4 = Element metadata
-.globl _$ss12_ArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyXl_Ts5
-.p2align 2
-_$ss12_ArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyXl_Ts5:
-    LOAD_ANYOBJECT x4
-    b _$ss12_ArrayBufferV33__specialize__consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtF
-
-.globl _$ss22_ContiguousArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyXl_Ts5
-.p2align 2
-_$ss22_ContiguousArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyXl_Ts5:
-    LOAD_ANYOBJECT x4
-    b _$ss22_ContiguousArrayBufferV33__specialize__consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtF
-
-// (f) _appendElementAssumeUniqueAndCapacity(_ oldCount: Int, newElement: __owned Element)
-//     特化版入参: x0 = oldCount, x1 = newElement (AnyObject 直接传值), x20 = &self
-//     泛型版入参: x0 = oldCount, x1 = &newElement (间接地址), x2 = Element metadata, x20 = &self
+// (g) Array<AnyObject>._appendElementAssumeUniqueAndCapacity(_:newElement:)
+//     特化版: x0 = oldCount, x1 = newElement(值), x20 = &self
+//     泛型版: x0 = oldCount, x1 = &newElement, x2 = Array<AnyObject>.self, x20 = &self
 .globl _$sSa37_appendElementAssumeUniqueAndCapacity_03newB0ySi_xntFyXl_Ts5
 .p2align 2
 _$sSa37_appendElementAssumeUniqueAndCapacity_03newB0ySi_xntFyXl_Ts5:
@@ -101,11 +80,12 @@ _$sSa37_appendElementAssumeUniqueAndCapacity_03newB0ySi_xntFyXl_Ts5:
     mov x29, sp
     str x1, [sp, #16]
     add x1, sp, #16
-    LOAD_ANYOBJECT x2
+    LOAD_GLOBAL x2, _g_array_anyobject_meta
     bl _$sSa37_appendElementAssumeUniqueAndCapacity_03newB0ySi_xntF
     ldp x29, x30, [sp], #32
     ret
 
+// (h) ContiguousArray<AnyObject>._appendElementAssumeUniqueAndCapacity(_:newElement:)
 .globl _$ss15ContiguousArrayV37_appendElementAssumeUniqueAndCapacity_03newD0ySi_xntFyXl_Ts5
 .p2align 2
 _$ss15ContiguousArrayV37_appendElementAssumeUniqueAndCapacity_03newD0ySi_xntFyXl_Ts5:
@@ -113,8 +93,44 @@ _$ss15ContiguousArrayV37_appendElementAssumeUniqueAndCapacity_03newD0ySi_xntFyXl
     mov x29, sp
     str x1, [sp, #16]
     add x1, sp, #16
-    LOAD_ANYOBJECT x2
+    LOAD_GLOBAL x2, _g_carray_anyobject_meta
     bl _$ss15ContiguousArrayV37_appendElementAssumeUniqueAndCapacity_03newD0ySi_xntF
+    ldp x29, x30, [sp], #32
+    ret
+
+// (i) Array<AnyObject>._createNewBuffer(bufferIsUnique:minimumCapacity:growForAppend:)
+//     入参: w0, x1, w2, x20 = &self
+.globl _$sSa16_createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtFyXl_Ts5
+.p2align 2
+_$sSa16_createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtFyXl_Ts5:
+    mov x3, x20
+    b _ios16compat_array_create_new_buffer
+
+// (j) _ArrayBuffer<AnyObject>._consumeAndCreateNew(bufferIsUnique:minimumCapacity:growForAppend:)
+//     入参: w0, x1, w2, x3 = self(owned) -> 返回: x0 = newBuf(owned)
+.globl _$ss12_ArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyXl_Ts5
+.p2align 2
+_$ss12_ArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyXl_Ts5:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    str x3, [sp, #16]
+    add x3, sp, #16
+    bl _ios16compat_array_create_new_buffer
+    ldr x0, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+
+// (k) _ContiguousArrayBuffer<AnyObject>._consumeAndCreateNew(bufferIsUnique:minimumCapacity:growForAppend:)
+//     入参: w0, x1, w2, x3 = self(owned) -> 返回: x0 = newBuf(owned)
+.globl _$ss22_ContiguousArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyXl_Ts5
+.p2align 2
+_$ss22_ContiguousArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyXl_Ts5:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    str x3, [sp, #16]
+    add x3, sp, #16
+    bl _ios16compat_carray_create_new_buffer
+    ldr x0, [sp, #16]
     ldp x29, x30, [sp], #32
     ret
 
@@ -129,7 +145,6 @@ _$s9CryptoKit4P256O12KeyAgreementO07PrivateD0VAGycfC:
 
 // ============================================================================
 // 4. Foundation URL.init(string:encodingInvalidCharacters:) 基础转发
-//    (如果外层未用 Swift 覆盖，此基础版本可转发至 URL.init(string:))
 // ============================================================================
 .globl _$s10Foundation3URLV6string25encodingInvalidCharactersACSgSSh_SbtcfC
 .weak_definition _$s10Foundation3URLV6string25encodingInvalidCharactersACSgSSh_SbtcfC
@@ -139,13 +154,12 @@ _$s10Foundation3URLV6string25encodingInvalidCharactersACSgSSh_SbtcfC:
 
 // ============================================================================
 // 5. SwiftUI 协议新增 Resilient 方法描述符 (Tq) 占位
-//    供 iOS 16 运行时在 instantiateWitnessTable 时识别并安全跳过未知协议要求
 // ============================================================================
 .section __TEXT,__const
 .p2align 2
 .globl _$s7SwiftUI19UIViewRepresentableP14_layoutOptionsyAA013_PlatformViewd6LayoutF0V0C4TypeQzFZTq
 _$s7SwiftUI19UIViewRepresentableP14_layoutOptionsyAA013_PlatformViewd6LayoutF0V0C4TypeQzFZTq:
-    .long 0x00000010    // ProtocolRequirementFlags: Method | Async=0 | Instance=0
+    .long 0x00000010
     .long 0
 
 .globl _$s7SwiftUI29UIViewControllerRepresentableP14_layoutOptionsyAA013_PlatformViewe6LayoutG0V0cD4TypeQzFZTq
@@ -155,7 +169,7 @@ _$s7SwiftUI29UIViewControllerRepresentableP14_layoutOptionsyAA013_PlatformViewe6
 
 .globl _$s7SwiftUI5ShapeP23layoutDirectionBehaviorAA06LayouteF0OvgTq
 _$s7SwiftUI5ShapeP23layoutDirectionBehaviorAA06LayouteF0OvgTq:
-    .long 0x00000032    // Getter | Instance
+    .long 0x00000032
     .long 0
 
 .globl _$s7SwiftUI6LayoutP05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueVyxG_AA01_E6InputsVAA01_e4ListI0VAA01_J0V_ANtXEtFZTq

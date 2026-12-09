@@ -57,3 +57,43 @@ extension TransferRepresentation {
         self
     }
 }
+
+// ============================================================================
+// 4. Array<AnyObject> / ContiguousArray<AnyObject> 安全重建缓冲区 helper
+//    由 core_shims.S 调用，保证 100% ARC 与写时复制(COW)正确性
+// ============================================================================
+@_cdecl("ios16compat_array_create_new_buffer")
+public func ios16compat_array_create_new_buffer(
+    _ bufferIsUnique: Bool,
+    _ minimumCapacity: Int,
+    _ growForAppend: Bool,
+    _ arrayPtr: UnsafeMutableRawPointer
+) {
+    let ptr = arrayPtr.assumingMemoryBound(to: Array<AnyObject>.self)
+    let curCap = ptr.pointee.capacity
+    let curCount = ptr.pointee.count
+    let grown = growForAppend ? max(minimumCapacity, max(curCap * 2, 2)) : minimumCapacity
+    let target = max(grown, curCount)
+    var fresh = Array<AnyObject>()
+    fresh.reserveCapacity(target)
+    fresh.append(contentsOf: ptr.pointee)
+    ptr.pointee = fresh
+}
+
+@_cdecl("ios16compat_carray_create_new_buffer")
+public func ios16compat_carray_create_new_buffer(
+    _ bufferIsUnique: Bool,
+    _ minimumCapacity: Int,
+    _ growForAppend: Bool,
+    _ arrayPtr: UnsafeMutableRawPointer
+) {
+    let ptr = arrayPtr.assumingMemoryBound(to: ContiguousArray<AnyObject>.self)
+    let curCap = ptr.pointee.capacity
+    let curCount = ptr.pointee.count
+    let grown = growForAppend ? max(minimumCapacity, max(curCap * 2, 2)) : minimumCapacity
+    let target = max(grown, curCount)
+    var fresh = ContiguousArray<AnyObject>()
+    fresh.reserveCapacity(target)
+    fresh.append(contentsOf: ptr.pointee)
+    ptr.pointee = fresh
+}

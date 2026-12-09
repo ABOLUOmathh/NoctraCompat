@@ -77,11 +77,28 @@ extern const void *swift_getWitnessTable(const void *conformance, const void *ty
 extern const char _compat_gge_mc __asm__("_$s12NoctraCompat0B20_GeometryGroupEffectV7SwiftUI12ViewModifierAAMc");
 extern const char _compat_gge_meta __asm__("_$s12NoctraCompat0B20_GeometryGroupEffectVN");
 
+// 容器泛型元数据（在 dylib 构造时通过 iOS 16 libswiftCore 的 Ma 访问器初始化）
+// 注意: _$syXlN 是 FullMetadata，真正的 Metadata 指针在 _$syXlN + 8！
+typedef struct { const void *metadata; size_t state; } SwiftMetadataResponse;
+extern const char _compat_anyobject_fullmeta[] __asm__("_$syXlN");
+extern SwiftMetadataResponse _compat_array_ma(size_t req, const void *elem) __asm__("_$sSaMa");
+extern SwiftMetadataResponse _compat_carray_ma(size_t req, const void *elem) __asm__("_$ss15ContiguousArrayVMa");
+extern SwiftMetadataResponse _compat_arraybuf_ma(size_t req, const void *elem) __asm__("_$ss12_ArrayBufferVMa");
+
+const void *g_array_anyobject_meta = NULL;
+const void *g_carray_anyobject_meta = NULL;
+const void *g_arraybuf_anyobject_meta = NULL;
+
 __attribute__((used, aligned(8)))
 void *_compat_gge_wp_storage[16] __asm__("_$s7SwiftUI20_GeometryGroupEffectVAA12ViewModifierAAWP");
 
 __attribute__((constructor))
-static void compat_init_witness_tables(void) {
+static void compat_init_swift_metadata(void) {
+    const void *anyobj_meta = (const void *)(_compat_anyobject_fullmeta + 8);
+    g_array_anyobject_meta = _compat_array_ma(0, anyobj_meta).metadata;
+    g_carray_anyobject_meta = _compat_carray_ma(0, anyobj_meta).metadata;
+    g_arraybuf_anyobject_meta = _compat_arraybuf_ma(0, anyobj_meta).metadata;
+
     const void *wt = swift_getWitnessTable(&_compat_gge_mc, &_compat_gge_meta, NULL);
     if (wt) {
         memcpy(_compat_gge_wp_storage, wt, sizeof(_compat_gge_wp_storage));
