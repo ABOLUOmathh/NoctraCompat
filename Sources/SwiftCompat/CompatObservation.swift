@@ -7,7 +7,7 @@ import Foundation
 //   - Observation.ObservationRegistrar (Mn, Ma, init, access, willSet, didSet, withMutation)
 // ============================================================================
 
-public protocol CompatObservable: AnyObject {}
+public protocol CompatObservable {}
 
 /// 内部可观察变更广播通知名（供需要时驱动 UI 刷新）
 public enum CompatObservationEvents {

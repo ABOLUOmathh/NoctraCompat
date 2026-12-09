@@ -70,6 +70,24 @@ static void compat_init(void) {
     os_log(OS_LOG_DEFAULT, "[iOS16Compat] loaded");
 }
 
+// 为 SwiftUI._GeometryGroupEffect : SwiftUI.ViewModifier 动态初始化真实协议见证表
+// Swift 编译器对外部 resilient 协议 ViewModifier 仅发出 Mc（conformance descriptor），
+// 在 dylib 构造函数中调用 swift_getWitnessTable 实例化的真实见证表拷贝到静态 WP 槽中。
+extern const void *swift_getWitnessTable(const void *conformance, const void *type, const void *const *instantiationArgs);
+extern const char _compat_gge_mc __asm__("_$s12NoctraCompat0B20_GeometryGroupEffectV7SwiftUI12ViewModifierAAMc");
+extern const char _compat_gge_meta __asm__("_$s12NoctraCompat0B20_GeometryGroupEffectVN");
+
+__attribute__((used, aligned(8)))
+void *_compat_gge_wp_storage[16] __asm__("_$s7SwiftUI20_GeometryGroupEffectVAA12ViewModifierAAWP");
+
+__attribute__((constructor))
+static void compat_init_witness_tables(void) {
+    const void *wt = swift_getWitnessTable(&_compat_gge_mc, &_compat_gge_meta, NULL);
+    if (wt) {
+        memcpy(_compat_gge_wp_storage, wt, sizeof(_compat_gge_wp_storage));
+    }
+}
+
 // ---------------------------------------------------------------- Accelerate
 // iOS 16.4 added the "new LAPACK" ILP64 entry points. Forward to the classic
 // 32-bit-int interface which exists on every iOS 16 release.
