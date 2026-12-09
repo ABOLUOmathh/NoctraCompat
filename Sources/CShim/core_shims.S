@@ -63,11 +63,11 @@ _$ss15ContiguousArrayV36_reserveCapacityAssumingUniqueBuffer8oldCountySi_tFyXl_T
     b _$ss15ContiguousArrayV36_reserveCapacityAssumingUniqueBuffer8oldCountySi_tF
 
 // (f) _ArrayBuffer<AnyObject>._getElementSlowPath(_:)
-//     入参: x0 = index, x1 = self -> 泛型版: x2 = _ArrayBuffer<AnyObject>.self
+//     入参: x0 = index, x1 = self -> 泛型版: x2 = Element.self (AnyObject.self = _$syXlN + 8)
 .globl _$ss12_ArrayBufferV19_getElementSlowPathyyXlSiFyXl_Ts5
 .p2align 2
 _$ss12_ArrayBufferV19_getElementSlowPathyyXlSiFyXl_Ts5:
-    LOAD_GLOBAL x2, _g_arraybuf_anyobject_meta
+    LOAD_GLOBAL x2, _g_anyobject_meta
     b _$ss12_ArrayBufferV19_getElementSlowPathyyXlSiF
 
 // (g) Array<AnyObject>._appendElementAssumeUniqueAndCapacity(_:newElement:)
