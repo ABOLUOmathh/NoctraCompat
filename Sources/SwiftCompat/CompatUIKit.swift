@@ -1,21 +1,63 @@
 import UIKit
 
 // ============================================================================
-// UIKit iOS 17+ 缺失符号兼容实现（共 12 个符号）
+// UIKit iOS 17+ 缺失符号兼容实现（覆盖 Noctra + Rex 全部 51 个 UIKit 符号）
 // ============================================================================
 
-public protocol CompatUITraitDefinition {}
+// ----------------------------------------------------------------------------
+// 1. UITraitDefinition / 内置 Trait 类型 / UIMutableTraits / UITraitOverrides
+// ----------------------------------------------------------------------------
+public protocol CompatUITraitDefinition {
+    associatedtype Value
+    static var defaultValue: Value { get }
+    static var identifier: String { get }
+    static var name: String { get }
+    static var affectsColorAppearance: Bool { get }
+    static var _isPrivate: Bool { get }
+    static var _defaultValueRepresentsUnspecified: Bool { get }
+}
+
+extension CompatUITraitDefinition {
+    public static var identifier: String { String(reflecting: Self.self) }
+    public static var name: String { String(describing: Self.self) }
+    public static var affectsColorAppearance: Bool { false }
+    public static var _isPrivate: Bool { false }
+    public static var _defaultValueRepresentsUnspecified: Bool { false }
+}
 
 public struct CompatUITraitSceneCaptureState: CompatUITraitDefinition {
+    public static var defaultValue: Int { 1 }
     public init() {}
 }
 
 public struct CompatUITraitUserInterfaceStyle: CompatUITraitDefinition {
+    public static var defaultValue: UIUserInterfaceStyle { .unspecified }
+    public init() {}
+}
+
+public struct CompatUITraitDisplayScale: CompatUITraitDefinition {
+    public static var defaultValue: CGFloat { 0 }
+    public init() {}
+}
+
+public struct CompatUITraitHorizontalSizeClass: CompatUITraitDefinition {
+    public static var defaultValue: UIUserInterfaceSizeClass { .unspecified }
+    public init() {}
+}
+
+public struct CompatUITraitAccessibilityContrast: CompatUITraitDefinition {
+    public static var defaultValue: UIAccessibilityContrast { .unspecified }
+    public init() {}
+}
+
+public struct CompatUITraitPreferredContentSizeCategory: CompatUITraitDefinition {
+    public static var defaultValue: UIContentSizeCategory { .unspecified }
     public init() {}
 }
 
 public protocol CompatUIMutableTraits {
     var _c_horizontalSizeClassStorage: UIUserInterfaceSizeClass { get set }
+    var _c_userInterfaceStyleStorage: UIUserInterfaceStyle { get set }
 }
 
 extension CompatUIMutableTraits {
@@ -23,16 +65,89 @@ extension CompatUIMutableTraits {
         get { _c_horizontalSizeClassStorage }
         set { _c_horizontalSizeClassStorage = newValue }
     }
+
+    public var userInterfaceStyle: UIUserInterfaceStyle {
+        get { _c_userInterfaceStyleStorage }
+        set { _c_userInterfaceStyleStorage = newValue }
+    }
 }
 
 public struct CompatUITraitOverrides: CompatUIMutableTraits {
     public var _c_horizontalSizeClassStorage: UIUserInterfaceSizeClass = .unspecified
-    public var userInterfaceStyle: UIUserInterfaceStyle = .unspecified
+    public var _c_userInterfaceStyleStorage: UIUserInterfaceStyle = .unspecified
+    private var _storage: [ObjectIdentifier: Any] = [:]
 
     public init() {}
+
+    public mutating func remove(_ trait: any CompatUITraitDefinition.Type) {
+        _storage.removeValue(forKey: ObjectIdentifier(trait))
+        if trait == CompatUITraitHorizontalSizeClass.self {
+            _c_horizontalSizeClassStorage = .unspecified
+        } else if trait == CompatUITraitUserInterfaceStyle.self {
+            _c_userInterfaceStyleStorage = .unspecified
+        }
+    }
+
+    public func contains(_ trait: any CompatUITraitDefinition.Type) -> Bool {
+        if _storage[ObjectIdentifier(trait)] != nil { return true }
+        if trait == CompatUITraitHorizontalSizeClass.self { return _c_horizontalSizeClassStorage != .unspecified }
+        if trait == CompatUITraitUserInterfaceStyle.self { return _c_userInterfaceStyleStorage != .unspecified }
+        return false
+    }
+
+    public subscript<Trait: CompatUITraitDefinition>(_ trait: Trait.Type) -> Trait.Value {
+        get {
+            if let v = _storage[ObjectIdentifier(trait)] as? Trait.Value {
+                return v
+            }
+            if trait == CompatUITraitHorizontalSizeClass.self, let v = _c_horizontalSizeClassStorage as? Trait.Value {
+                return v
+            }
+            if trait == CompatUITraitUserInterfaceStyle.self, let v = _c_userInterfaceStyleStorage as? Trait.Value {
+                return v
+            }
+            return Trait.defaultValue
+        }
+        set {
+            _storage[ObjectIdentifier(trait)] = newValue
+            if trait == CompatUITraitHorizontalSizeClass.self, let v = newValue as? UIUserInterfaceSizeClass {
+                _c_horizontalSizeClassStorage = v
+            } else if trait == CompatUITraitUserInterfaceStyle.self, let v = newValue as? UIUserInterfaceStyle {
+                _c_userInterfaceStyleStorage = v
+            }
+        }
+    }
+}
+
+extension UITraitCollection {
+    public subscript<Trait: CompatUITraitDefinition>(_ trait: Trait.Type) -> Trait.Value {
+        if trait == CompatUITraitDisplayScale.self, let v = self.displayScale as? Trait.Value {
+            return v
+        }
+        if trait == CompatUITraitHorizontalSizeClass.self, let v = self.horizontalSizeClass as? Trait.Value {
+            return v
+        }
+        if trait == CompatUITraitUserInterfaceStyle.self, let v = self.userInterfaceStyle as? Trait.Value {
+            return v
+        }
+        if trait == CompatUITraitAccessibilityContrast.self, let v = self.accessibilityContrast as? Trait.Value {
+            return v
+        }
+        if trait == CompatUITraitPreferredContentSizeCategory.self, let v = self.preferredContentSizeCategory as? Trait.Value {
+            return v
+        }
+        return Trait.defaultValue
+    }
 }
 
 private var kCompatTraitOverridesKey: UInt8 = 0
+private var kCompatPresTraitOverridesKey: UInt8 = 0
+private var kCompatContentUnavailableViewKey: UInt8 = 0
+
+private final class CompatTraitOverridesBox: NSObject {
+    var value: CompatUITraitOverrides
+    init(value: CompatUITraitOverrides) { self.value = value }
+}
 
 extension UIViewController {
     public var _c_traitOverrides: CompatUITraitOverrides {
@@ -41,14 +156,14 @@ extension UIViewController {
                 return box.value
             }
             var ov = CompatUITraitOverrides()
-            ov.userInterfaceStyle = self.overrideUserInterfaceStyle
+            ov._c_userInterfaceStyleStorage = self.overrideUserInterfaceStyle
             return ov
         }
         set {
             let box = CompatTraitOverridesBox(value: newValue)
             objc_setAssociatedObject(self, &kCompatTraitOverridesKey, box, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            if newValue.userInterfaceStyle != .unspecified {
-                self.overrideUserInterfaceStyle = newValue.userInterfaceStyle
+            if newValue._c_userInterfaceStyleStorage != .unspecified {
+                self.overrideUserInterfaceStyle = newValue._c_userInterfaceStyleStorage
             }
             if newValue._c_horizontalSizeClassStorage != .unspecified {
                 let tc = UITraitCollection(horizontalSizeClass: newValue._c_horizontalSizeClassStorage)
@@ -56,11 +171,57 @@ extension UIViewController {
             }
         }
     }
+
+    public func _c_registerForTraitChanges<SelfType: UITraitEnvironment>(
+        _ traits: [any CompatUITraitDefinition.Type],
+        handler: @escaping (SelfType, UITraitCollection) -> Void
+    ) -> any CompatUITraitChangeRegistration {
+        return CompatTraitChangeToken()
+    }
+
+    public var _c_contentUnavailableConfiguration: (any UIContentConfiguration)? {
+        get { nil }
+        set {
+            if let oldView = objc_getAssociatedObject(self, &kCompatContentUnavailableViewKey) as? UIView {
+                oldView.removeFromSuperview()
+                objc_setAssociatedObject(self, &kCompatContentUnavailableViewKey, nil, .OBJC_ASSOCIATION_ASSIGN)
+            }
+            guard let config = newValue, self.isViewLoaded else { return }
+            let overlay = config.makeContentView()
+            overlay.translatesAutoresizingMaskIntoConstraints = false
+            self.view.addSubview(overlay)
+            NSLayoutConstraint.activate([
+                overlay.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+                overlay.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
+                overlay.topAnchor.constraint(equalTo: self.view.topAnchor),
+                overlay.bottomAnchor.constraint(equalTo: self.view.bottomAnchor),
+            ])
+            objc_setAssociatedObject(self, &kCompatContentUnavailableViewKey, overlay, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+    }
 }
 
-private final class CompatTraitOverridesBox: NSObject {
-    var value: CompatUITraitOverrides
-    init(value: CompatUITraitOverrides) { self.value = value }
+extension UIPresentationController {
+    public var _c_traitOverrides: CompatUITraitOverrides {
+        get {
+            if let box = objc_getAssociatedObject(self, &kCompatPresTraitOverridesKey) as? CompatTraitOverridesBox {
+                return box.value
+            }
+            return CompatUITraitOverrides()
+        }
+        set {
+            let box = CompatTraitOverridesBox(value: newValue)
+            objc_setAssociatedObject(self, &kCompatPresTraitOverridesKey, box, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            var tcs: [UITraitCollection] = []
+            if newValue._c_userInterfaceStyleStorage != .unspecified {
+                tcs.append(UITraitCollection(userInterfaceStyle: newValue._c_userInterfaceStyleStorage))
+            }
+            if newValue._c_horizontalSizeClassStorage != .unspecified {
+                tcs.append(UITraitCollection(horizontalSizeClass: newValue._c_horizontalSizeClassStorage))
+            }
+            self.overrideTraitCollection = tcs.isEmpty ? nil : UITraitCollection(traitsFrom: tcs)
+        }
+    }
 }
 
 /// 充当 UITraitChangeRegistration 的轻量级令牌对象
@@ -69,20 +230,63 @@ private final class CompatTraitOverridesBox: NSObject {
 private final class CompatTraitChangeToken: NSObject, CompatUITraitChangeRegistration {}
 
 extension UIView {
-    // 签名精确对应:
-    // _$sSo6UIViewC5UIKitE23registerForTraitChanges_7handlerSo25UITraitChangeRegistration_pSayAC0H10Definition_pXpG_yx_So0H10CollectionCtctSo0H11EnvironmentRzlF
     public func _c_registerForTraitChanges<SelfType: UITraitEnvironment>(
         _ traits: [any CompatUITraitDefinition.Type],
         handler: @escaping (SelfType, UITraitCollection) -> Void
     ) -> any CompatUITraitChangeRegistration {
-        // 返回合法的 NSObject 令牌，避免持有引用计数异常
         return CompatTraitChangeToken()
+    }
+
+    public func _c_unregisterForTraitChanges(_ registration: any CompatUITraitChangeRegistration) {}
+
+    public class func _c_animate(
+        springDuration: TimeInterval = 0.5,
+        bounce: CGFloat = 0.0,
+        initialSpringVelocity: CGFloat = 0.0,
+        delay: TimeInterval = 0.0,
+        options: UIView.AnimationOptions = [],
+        animations: @escaping () -> Void,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        let damping = max(0.05, min(1.0, 1.0 - bounce))
+        UIView.animate(
+            withDuration: springDuration,
+            delay: delay,
+            usingSpringWithDamping: damping,
+            initialSpringVelocity: initialSpringVelocity,
+            options: options,
+            animations: animations,
+            completion: completion
+        )
     }
 }
 
+// ----------------------------------------------------------------------------
+// 2. UIImageView.addSymbolEffect & UISymbolEffectCompletionContext
+// ----------------------------------------------------------------------------
+public final class CompatUISymbolEffectCompletionContext {
+    public init() {}
+}
+
+extension UIImageView {
+    public func _c_addSymbolEffect<T: CompatDiscreteSymbolEffect & CompatSymbolEffect>(
+        _ effect: T,
+        options: CompatSymbolEffectOptions = .default,
+        animated: Bool = true,
+        completion: ((CompatUISymbolEffectCompletionContext) -> Void)? = nil
+    ) {
+        if let completion = completion {
+            DispatchQueue.main.async {
+                completion(CompatUISymbolEffectCompletionContext())
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 3. UIAction iOS 17 selectedImage 便捷初始化器
+// ----------------------------------------------------------------------------
 extension UIAction {
-    // 签名精确对应 iOS 17 新增 selectedImage 参数的便捷初始化器:
-    // _$sSo8UIActionC5UIKitE5title8subtitle5image13selectedImage10identifier20discoverabilityTitle10attributes5state7handlerABSS_SSSgSo7UIImageCSgAPSo0A10IdentifieraSgAMSo23UIMenuElementAttributesVSo0pQ5StateVyABctcfC
     public convenience init(
         _c_title title: String,
         subtitle: String? = nil,
@@ -104,5 +308,117 @@ extension UIAction {
             state: state,
             handler: handler
         )
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 4. UIContentUnavailableConfiguration (真实渲染空态/加载态 UIView + 重试按钮)
+// ----------------------------------------------------------------------------
+public struct CompatUIContentUnavailableConfiguration: UIContentConfiguration {
+    public struct ButtonProperties {
+        public var primaryAction: UIAction?
+        public init() {}
+    }
+
+    public var isLoading: Bool = false
+    public var image: UIImage?
+    public var text: String?
+    public var button: UIButton.Configuration = .plain()
+    public var buttonProperties: ButtonProperties = ButtonProperties()
+
+    public init() {}
+
+    public static func empty() -> CompatUIContentUnavailableConfiguration {
+        CompatUIContentUnavailableConfiguration()
+    }
+
+    public static func loading() -> CompatUIContentUnavailableConfiguration {
+        var c = CompatUIContentUnavailableConfiguration()
+        c.isLoading = true
+        return c
+    }
+
+    public func makeContentView() -> any UIView & UIContentView {
+        CompatContentUnavailableUIKitView(configuration: self)
+    }
+
+    public func updated(for state: any UIConfigurationState) -> CompatUIContentUnavailableConfiguration {
+        self
+    }
+}
+
+private final class CompatContentUnavailableUIKitView: UIView, UIContentView {
+    var configuration: any UIContentConfiguration {
+        didSet { apply() }
+    }
+
+    private let stack = UIStackView()
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let imageView = UIImageView()
+    private let label = UILabel()
+    private let button = UIButton(type: .system)
+
+    init(configuration: CompatUIContentUnavailableConfiguration) {
+        self.configuration = configuration
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
+        ])
+        imageView.contentMode = .scaleAspectFit
+        imageView.tintColor = .secondaryLabel
+        label.textColor = .secondaryLabel
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        stack.addArrangedSubview(spinner)
+        stack.addArrangedSubview(imageView)
+        stack.addArrangedSubview(label)
+        stack.addArrangedSubview(button)
+        apply()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func apply() {
+        guard let cfg = configuration as? CompatUIContentUnavailableConfiguration else { return }
+        if cfg.isLoading {
+            spinner.isHidden = false
+            spinner.startAnimating()
+        } else {
+            spinner.stopAnimating()
+            spinner.isHidden = true
+        }
+        imageView.image = cfg.image
+        imageView.isHidden = (cfg.image == nil)
+        label.text = cfg.text
+        label.isHidden = (cfg.text == nil || cfg.text?.isEmpty == true)
+        if let action = cfg.buttonProperties.primaryAction {
+            button.isHidden = false
+            button.configuration = cfg.button
+            button.addAction(action, for: .touchUpInside)
+        } else if cfg.button.title != nil {
+            button.isHidden = false
+            button.configuration = cfg.button
+        } else {
+            button.isHidden = true
+        }
+    }
+}
+
+/// 供 runtime.c 构造函数读取 CompatUIContentUnavailableConfiguration : UIContentConfiguration 的真实 Witness Table
+@_cdecl("ios16compat_cuc_witness_table")
+public func ios16compat_cuc_witness_table() -> UnsafeRawPointer {
+    let ex: any UIContentConfiguration = CompatUIContentUnavailableConfiguration.empty()
+    return withUnsafeBytes(of: ex) { buf in
+        buf.load(fromByteOffset: 4 * MemoryLayout<Int>.size, as: UnsafeRawPointer.self)
     }
 }

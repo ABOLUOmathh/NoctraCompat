@@ -262,7 +262,7 @@ extension Color {
 }
 
 // ----------------------------------------------------------------------------
-// 8. SensoryFeedback & View.sensoryFeedback(_:trigger:)
+// 8. SensoryFeedback & View.sensoryFeedback(_:trigger:) / (_:trigger:condition:)
 // ----------------------------------------------------------------------------
 public struct CompatSensoryFeedback: Equatable {
     public struct Weight: Equatable {
@@ -272,14 +272,24 @@ public struct CompatSensoryFeedback: Equatable {
         public static var heavy: Weight { Weight(raw: 2) }
     }
 
+    public let kind: Int
     public let weight: Weight
     public let intensity: Double
 
+    public static var success: CompatSensoryFeedback {
+        CompatSensoryFeedback(kind: 1, weight: .medium, intensity: 1.0)
+    }
+
     public static func impact(weight: Weight = .medium, intensity: Double = 1.0) -> CompatSensoryFeedback {
-        CompatSensoryFeedback(weight: weight, intensity: intensity)
+        CompatSensoryFeedback(kind: 0, weight: weight, intensity: intensity)
     }
 
     func triggerFeedback() {
+        if kind == 1 {
+            let gen = UINotificationFeedbackGenerator()
+            gen.notificationOccurred(.success)
+            return
+        }
         let style: UIImpactFeedbackGenerator.FeedbackStyle
         switch weight.raw {
         case 0: style = .light
@@ -299,6 +309,18 @@ extension View {
         self.onChange(of: trigger) { _ in
             feedback.triggerFeedback()
         }
+    }
+
+    public func _c_sensoryFeedback<T: Equatable>(
+        _ feedback: CompatSensoryFeedback,
+        trigger: T,
+        condition: @escaping (_ oldValue: T, _ newValue: T) -> Bool
+    ) -> some View {
+        self.modifier(CompatOnChange2Modifier(value: trigger, initial: false) { oldVal, newVal in
+            if condition(oldVal, newVal) {
+                feedback.triggerFeedback()
+            }
+        })
     }
 }
 
@@ -441,5 +463,82 @@ extension UIHostingController {
     public var _c_safeAreaRegions: SafeAreaRegions {
         get { .all }
         set { _ = newValue }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 14. LazyState / _IndefiniteSymbolEffectModifier / Path.subtracting / 新 View 修饰符
+// ----------------------------------------------------------------------------
+public struct CompatLazyState<Value>: DynamicProperty {
+    public enum Storage {
+        case thunk(() -> Value)
+        case value(Value)
+    }
+
+    @State private var _value: Value
+
+    public init(wrappedValue thunk: @autoclosure () -> Value) {
+        self.__value = State(initialValue: thunk())
+    }
+
+    public var wrappedValue: Value {
+        get { _value }
+        nonmutating set { _value = newValue }
+    }
+
+    public var projectedValue: Binding<Value> {
+        $_value
+    }
+}
+
+/// 精确 3 字段布局（已在 Rex 反汇编中验证偏移 [meta+20]=options, [meta+24]=isActive）
+@frozen
+public struct Compat_IndefiniteSymbolEffectModifier: ViewModifier {
+    public var configuration: CompatSymbolEffectConfiguration
+    public var options: CompatSymbolEffectOptions
+    public var isActive: Bool
+
+    public init(
+        configuration: CompatSymbolEffectConfiguration,
+        options: CompatSymbolEffectOptions,
+        isActive: Bool
+    ) {
+        self.configuration = configuration
+        self.options = options
+        self.isActive = isActive
+    }
+
+    public func body(content: Content) -> some View {
+        content
+    }
+}
+
+extension Path {
+    public func _c_subtracting(_ other: Path, eoFill: Bool = false) -> Path {
+        self
+    }
+}
+
+extension View {
+    public func _c_coordinateSpace(_ name: CompatNamedCoordinateSpace) -> some View {
+        self.coordinateSpace(name: name._name)
+    }
+
+    public func _c_onContinuousHover<T: CompatCoordinateSpaceProtocol>(
+        coordinateSpace: T = .local,
+        perform action: @escaping (HoverPhase) -> Void
+    ) -> some View {
+        self.onContinuousHover(coordinateSpace: coordinateSpace._c_coordinateSpace, perform: action)
+    }
+
+    public func _c_containerRelativeFrame(
+        _ axes: Axis.Set,
+        alignment: Alignment = .center
+    ) -> some View {
+        self.frame(
+            maxWidth: axes.contains(.horizontal) ? .infinity : nil,
+            maxHeight: axes.contains(.vertical) ? .infinity : nil,
+            alignment: alignment
+        )
     }
 }

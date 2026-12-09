@@ -81,8 +81,10 @@ extern const char _compat_gge_meta __asm__("_$s12NoctraCompat0B20_GeometryGroupE
 extern const char _compat_dblanim_mc __asm__("_$s12NoctraCompat10DblAnimBoxV7SwiftUI10AnimatableAAMc");
 extern const char _compat_dblanim_meta __asm__("_$s12NoctraCompat10DblAnimBoxVN");
 extern const char _compat_cgfloat_anim_mc __asm__("_$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc");
+extern const char _compat_double_anim_mc __asm__("_$sSd7SwiftUI10AnimatableAAMc");
 
 extern void *g_cgfloat_animatable_wt[16];
+extern void *g_double_animatable_wt[16];
 
 // 容器泛型元数据（在 dylib 构造时通过 iOS 16 libswiftCore 的 Ma 访问器初始化）
 // 注意: _$syXlN 是 FullMetadata，真正的 Metadata 指针在 _$syXlN + 8！
@@ -97,8 +99,13 @@ const void *g_array_anyobject_meta = NULL;
 const void *g_carray_anyobject_meta = NULL;
 const void *g_arraybuf_anyobject_meta = NULL;
 
+extern const void *ios16compat_cuc_witness_table(void);
+
 __attribute__((used, aligned(8)))
 void *_compat_gge_wp_storage[16] __asm__("_$s7SwiftUI20_GeometryGroupEffectVAA12ViewModifierAAWP");
+
+__attribute__((used, aligned(8)))
+void *_compat_cuc_wp_storage[16] __asm__("_$s5UIKit33UIContentUnavailableConfigurationVAA0bD0AAWP");
 
 // ============================================================================
 // iOS 17+ UIKit ObjC Selector 运行时动态补齐 (class_addMethod 仅在系统缺失时注入)
@@ -111,6 +118,7 @@ static void compat_noop_1(id self, SEL _cmd, id a) {}
 static void compat_noop_bool(id self, SEL _cmd, signed char b) {}
 static void compat_noop_long(id self, SEL _cmd, long v) {}
 extern id objc_autorelease(id obj);
+static id compat_ret_nil(id self, SEL _cmd) { return nil; }
 static id compat_tc_with_dynamic_range(id self, SEL _cmd, long range) {
     // +[UITraitCollection traitCollectionWithImageDynamicRange:] -> 返回 autoreleased 空 UITraitCollection
     id obj = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("new"));
@@ -139,11 +147,23 @@ static void compat_install_objc_selectors(void) {
         class_addMethod(vcCls, sel_registerName("viewIsAppearing:"), (IMP)compat_noop_bool, "v@:c");
         class_addMethod(vcCls, sel_registerName("updateTraitsIfNeeded"), (IMP)compat_noop_0, "v@:");
         class_addMethod(vcCls, sel_registerName("unregisterForTraitChanges:"), (IMP)compat_noop_1, "v@:@");
+        class_addMethod(vcCls, sel_registerName("setNeedsUpdateContentUnavailableConfiguration"), (IMP)compat_noop_0, "v@:");
+        class_addMethod(vcCls, sel_registerName("updateContentUnavailableConfigurationUsingState:"), (IMP)compat_noop_1, "v@:@");
     }
     Class viewCls = objc_getClass("UIView");
     if (viewCls) {
         class_addMethod(viewCls, sel_registerName("updateTraitsIfNeeded"), (IMP)compat_noop_0, "v@:");
         class_addMethod(viewCls, sel_registerName("unregisterForTraitChanges:"), (IMP)compat_noop_1, "v@:@");
+    }
+    Class presCls = objc_getClass("UIPresentationController");
+    if (presCls) {
+        class_addMethod(presCls, sel_registerName("updateTraitsIfNeeded"), (IMP)compat_noop_0, "v@:");
+        class_addMethod(presCls, sel_registerName("unregisterForTraitChanges:"), (IMP)compat_noop_1, "v@:@");
+    }
+    Class layerCls = objc_getClass("CALayer");
+    if (layerCls) {
+        class_addMethod(layerCls, sel_registerName("preferredDynamicRange"), (IMP)compat_ret_nil, "@@:");
+        class_addMethod(layerCls, sel_registerName("setPreferredDynamicRange:"), (IMP)compat_noop_1, "v@:@");
     }
 }
 
@@ -160,11 +180,36 @@ static void compat_init_swift_metadata(void) {
     if (wt) {
         memcpy(_compat_gge_wp_storage, wt, sizeof(_compat_gge_wp_storage));
     }
+    const void *cuc_wt = ios16compat_cuc_witness_table();
+    if (cuc_wt) {
+        memcpy(_compat_cuc_wp_storage, cuc_wt, sizeof(_compat_cuc_wp_storage));
+    }
     const void *awt = swift_getWitnessTable(&_compat_dblanim_mc, &_compat_dblanim_meta, NULL);
     if (awt) {
         memcpy(g_cgfloat_animatable_wt, awt, sizeof(g_cgfloat_animatable_wt));
         g_cgfloat_animatable_wt[0] = (void *)&_compat_cgfloat_anim_mc;
+        memcpy(g_double_animatable_wt, awt, sizeof(g_double_animatable_wt));
+        g_double_animatable_wt[0] = (void *)&_compat_double_anim_mc;
     }
+}
+
+// ---------------------------------------------------------------- libc++
+// iOS 17+ libc++ std::__1::to_chars(char* first, char* last, double value)
+typedef struct {
+    char *ptr;
+    int ec; // std::errc (0 = success, 84 = EOVERFLOW / value_too_large on Darwin)
+} compat_to_chars_result_t;
+
+compat_to_chars_result_t compat_to_chars_double(char *first, char *last, double value)
+    __asm__("__ZNSt3__18to_charsEPcS0_d");
+compat_to_chars_result_t compat_to_chars_double(char *first, char *last, double value) {
+    char buf[64];
+    int n = snprintf(buf, sizeof(buf), "%.17g", value);
+    if (n < 0 || !first || !last || first > last || (size_t)n > (size_t)(last - first)) {
+        return (compat_to_chars_result_t){ last, 84 };
+    }
+    memcpy(first, buf, (size_t)n);
+    return (compat_to_chars_result_t){ first + n, 0 };
 }
 
 // ---------------------------------------------------------------- Accelerate

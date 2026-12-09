@@ -178,7 +178,7 @@ _$s7SwiftUI6LayoutP05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueV
     .long 0
 
 // ============================================================================
-// 6. CoreGraphics.CGFloat : SwiftUI.Animatable 真实协议遵循描述符
+// 6. CoreGraphics.CGFloat / Swift.Double : SwiftUI.Animatable 真实协议遵循描述符
 //    全部置于 __DATA,__data 同段内，确保所有 32 位 PC 相对偏移 100% 合法无跨段重定位风险
 // ============================================================================
 .section __DATA,__data
@@ -187,10 +187,17 @@ _compat_animatable_mp_ptr:
     .quad _$s7SwiftUI10AnimatableMp
 _compat_cgfloat_mn_ptr:
     .quad _$s12CoreGraphics7CGFloatVMn
+_compat_double_mn_ptr:
+    .quad _$sSdMn
 
 .globl _g_cgfloat_animatable_wt
 .p2align 3
 _g_cgfloat_animatable_wt:
+    .space 128, 0
+
+.globl _g_double_animatable_wt
+.p2align 3
+_g_double_animatable_wt:
     .space 128, 0
 
 .globl _$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc
@@ -200,3 +207,165 @@ _$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc:
     .long (_compat_cgfloat_mn_ptr - .)
     .long (_g_cgfloat_animatable_wt - .)
     .long 0x00000008
+
+.globl _$sSd7SwiftUI10AnimatableAAMc
+.p2align 2
+_$sSd7SwiftUI10AnimatableAAMc:
+    .long (_compat_animatable_mp_ptr - .) + 1
+    .long (_compat_double_mn_ptr - .)
+    .long (_g_double_animatable_wt - .)
+    .long 0x00000008
+
+// ============================================================================
+// 7. _Concurrency Job / ExecutorJob / UnownedJob 1-word 零拷贝转换 (x0 -> x0)
+//    已在 Rex 反汇编中验证三者底层均为单字 Builtin.Job 指针
+// ============================================================================
+.section __TEXT,__text,regular,pure_instructions
+.p2align 2
+.globl _$sScJyScJs11ExecutorJobVncfC
+_$sScJyScJs11ExecutorJobVncfC:
+    ret
+
+.globl _$sScJyScJs3JobVncfC
+_$sScJyScJs3JobVncfC:
+    ret
+
+.globl _$ss11ExecutorJobVyABScJcfC
+_$ss11ExecutorJobVyABScJcfC:
+    ret
+
+// ============================================================================
+// 8. Swift 6 / Xcode 26+ 寄存器保留版 ARC 辅助函数 (_swift_retain_xN / _swift_release_xN)
+//    已在 Rex 尾调用 (initializeWithCopy) 反汇编中验证：
+//    - 入参对象在 xN（而非 x0）
+//    - 必须完整保留 x0（及调用者活跃寄存器 x0..x15, q0..q7; release 额外保留 q16..q31 以防 deinit 破坏）
+//    - 绝不触碰平台保留寄存器 x18
+//    - xN == 0 时 2 周期快路径直接返回
+// ============================================================================
+.p2align 2
+_compat_swift_retain_body:
+    // 进入时栈帧已分配 272 字节 (0x110)，[sp,#0]=x29/x30，[sp,#16]=原 x0/x1，当前 x0=目标对象
+    stp x2,  x3,  [sp, #32]
+    stp x4,  x5,  [sp, #48]
+    stp x6,  x7,  [sp, #64]
+    stp x8,  x9,  [sp, #80]
+    stp x10, x11, [sp, #96]
+    stp x12, x13, [sp, #112]
+    stp x14, x15, [sp, #128]
+    stp q0,  q1,  [sp, #144]
+    stp q2,  q3,  [sp, #176]
+    stp q4,  q5,  [sp, #208]
+    stp q6,  q7,  [sp, #240]
+    bl _swift_retain
+    ldp q6,  q7,  [sp, #240]
+    ldp q4,  q5,  [sp, #208]
+    ldp q2,  q3,  [sp, #176]
+    ldp q0,  q1,  [sp, #144]
+    ldp x14, x15, [sp, #128]
+    ldp x12, x13, [sp, #112]
+    ldp x10, x11, [sp, #96]
+    ldp x8,  x9,  [sp, #80]
+    ldp x6,  x7,  [sp, #64]
+    ldp x4,  x5,  [sp, #48]
+    ldp x2,  x3,  [sp, #32]
+    ldp x0,  x1,  [sp, #16]
+    ldp x29, x30, [sp], #272
+    ret
+
+.p2align 2
+_compat_swift_release_body:
+    // 进入时栈帧已分配 528 字节 (0x210)，[sp,#0]=x29/x30，[sp,#16]=原 x0/x1，当前 x0=目标对象
+    stp x2,  x3,  [sp, #32]
+    stp x4,  x5,  [sp, #48]
+    stp x6,  x7,  [sp, #64]
+    stp x8,  x9,  [sp, #80]
+    stp x10, x11, [sp, #96]
+    stp x12, x13, [sp, #112]
+    stp x14, x15, [sp, #128]
+    stp q0,  q1,  [sp, #144]
+    stp q2,  q3,  [sp, #176]
+    stp q4,  q5,  [sp, #208]
+    stp q6,  q7,  [sp, #240]
+    stp q16, q17, [sp, #272]
+    stp q18, q19, [sp, #304]
+    stp q20, q21, [sp, #336]
+    stp q22, q23, [sp, #368]
+    stp q24, q25, [sp, #400]
+    stp q26, q27, [sp, #432]
+    stp q28, q29, [sp, #464]
+    stp q30, q31, [sp, #496]
+    bl _swift_release
+    ldp q30, q31, [sp, #496]
+    ldp q28, q29, [sp, #464]
+    ldp q26, q27, [sp, #432]
+    ldp q24, q25, [sp, #400]
+    ldp q22, q23, [sp, #368]
+    ldp q20, q21, [sp, #336]
+    ldp q18, q19, [sp, #304]
+    ldp q16, q17, [sp, #272]
+    ldp q6,  q7,  [sp, #240]
+    ldp q4,  q5,  [sp, #208]
+    ldp q2,  q3,  [sp, #176]
+    ldp q0,  q1,  [sp, #144]
+    ldp x14, x15, [sp, #128]
+    ldp x12, x13, [sp, #112]
+    ldp x10, x11, [sp, #96]
+    ldp x8,  x9,  [sp, #80]
+    ldp x6,  x7,  [sp, #64]
+    ldp x4,  x5,  [sp, #48]
+    ldp x2,  x3,  [sp, #32]
+    ldp x0,  x1,  [sp, #16]
+    ldp x29, x30, [sp], #528
+    ret
+
+.macro DEF_SWIFT_RR_REG n
+.globl _swift_retain_x\n
+.p2align 2
+_swift_retain_x\n:
+    cbz x\n, 1f
+    stp x29, x30, [sp, #-272]!
+    mov x29, sp
+    stp x0, x1, [sp, #16]
+    mov x0, x\n
+    b _compat_swift_retain_body
+1:
+    ret
+
+.globl _swift_release_x\n
+.p2align 2
+_swift_release_x\n:
+    cbz x\n, 2f
+    stp x29, x30, [sp, #-528]!
+    mov x29, sp
+    stp x0, x1, [sp, #16]
+    mov x0, x\n
+    b _compat_swift_release_body
+2:
+    ret
+.endm
+
+DEF_SWIFT_RR_REG 1
+DEF_SWIFT_RR_REG 2
+DEF_SWIFT_RR_REG 3
+DEF_SWIFT_RR_REG 4
+DEF_SWIFT_RR_REG 5
+DEF_SWIFT_RR_REG 6
+DEF_SWIFT_RR_REG 7
+DEF_SWIFT_RR_REG 8
+DEF_SWIFT_RR_REG 9
+DEF_SWIFT_RR_REG 10
+DEF_SWIFT_RR_REG 11
+DEF_SWIFT_RR_REG 12
+DEF_SWIFT_RR_REG 13
+DEF_SWIFT_RR_REG 14
+DEF_SWIFT_RR_REG 15
+DEF_SWIFT_RR_REG 19
+DEF_SWIFT_RR_REG 20
+DEF_SWIFT_RR_REG 21
+DEF_SWIFT_RR_REG 22
+DEF_SWIFT_RR_REG 23
+DEF_SWIFT_RR_REG 24
+DEF_SWIFT_RR_REG 25
+DEF_SWIFT_RR_REG 26
+DEF_SWIFT_RR_REG 27
+DEF_SWIFT_RR_REG 28

@@ -44,6 +44,40 @@ extension AsyncThrowingStream {
     }
 }
 
+// 2b. AsyncStream.makeStream(of:bufferingPolicy:) (iOS 17+)
+extension AsyncStream {
+    public static func _c_makeStream(
+        of elementType: Element.Type = Element.self,
+        bufferingPolicy limit: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded
+    ) -> (stream: AsyncStream<Element>, continuation: AsyncStream<Element>.Continuation) {
+        var captured: AsyncStream<Element>.Continuation!
+        let stream = AsyncStream<Element>(bufferingPolicy: limit) { continuation in
+            captured = continuation
+        }
+        return (stream, captured)
+    }
+}
+
+// 2c. SerialExecutor.isSameExclusiveExecutionContext(other:) (iOS 17+)
+extension SerialExecutor {
+    public func _c_isSameExclusiveExecutionContext(other: Self) -> Bool {
+        let a = unsafeBitCast(self.asUnownedSerialExecutor(), to: (Int, Int).self)
+        let b = unsafeBitCast(other.asUnownedSerialExecutor(), to: (Int, Int).self)
+        return a.0 == b.0 && a.1 == b.1
+    }
+}
+
+// 2d. String.init(_characters: AttributedString.CharacterView) (iOS 17+)
+extension String {
+    public init(_c__characters characters: AttributedString.CharacterView) {
+        var out = ""
+        for ch in characters {
+            out.append(ch)
+        }
+        self = out
+    }
+}
+
 // ============================================================================
 // 3. CoreTransferable.TransferRepresentation.suggestedFileName(_:) (iOS 17+)
 //    目标符号:

@@ -212,6 +212,11 @@ public struct CompatViewAlignedScrollTargetBehavior: CompatScrollTargetBehavior 
     public func updateTarget(_ target: inout CompatScrollTarget, context: CompatScrollTargetBehaviorContext) {}
 }
 
+public struct CompatPagingScrollTargetBehavior: CompatScrollTargetBehavior {
+    public init() {}
+    public func updateTarget(_ target: inout CompatScrollTarget, context: CompatScrollTargetBehaviorContext) {}
+}
+
 public struct CompatScrollBounceBehavior {
     public let raw: Int
     public static var automatic: CompatScrollBounceBehavior { .init(raw: 0) }
@@ -268,6 +273,7 @@ public struct CompatShader {
         public static var boundingRect: Argument { .init(kind: 0) }
         public static func _float(_ x: Float) -> Argument { .init(kind: 1) }
         public static func _float2(_ x: Float, _ y: Float) -> Argument { .init(kind: 2) }
+        public static func color(_ color: Color) -> Argument { .init(kind: 3) }
     }
     public init() {}
 }
@@ -419,11 +425,33 @@ public struct CompatSpring {
         self.duration = response
         self.bounce = max(-1, min(1, 1.0 - dampingRatio))
     }
+
+    public var settlingDuration: TimeInterval {
+        max(0.05, duration)
+    }
+
+    public func value<V: VectorArithmetic>(
+        target: V,
+        initialVelocity: V = .zero,
+        time: TimeInterval
+    ) -> V {
+        if time <= 0 { return .zero }
+        let d = max(0.05, duration)
+        if time >= d { return target }
+        let t = time / d
+        // 平滑阻尼插值曲线 (ease-out cubic)
+        let progress = 1.0 - pow(1.0 - t, 3.0)
+        var res = target
+        res.scale(by: progress)
+        return res
+    }
 }
 
 public struct CompatUnitCurve {
     public let kind: Int
     public static var linear: CompatUnitCurve { .init(kind: 0) }
+    public static var easeIn: CompatUnitCurve { .init(kind: 1) }
+    public static var easeOut: CompatUnitCurve { .init(kind: 2) }
 }
 
 public protocol CompatKeyframeTrackContent<Value> {
@@ -444,6 +472,10 @@ public struct CompatCubicKeyframe<Value: Animatable>: CompatKeyframeTrackContent
 
 public struct CompatSpringKeyframe<Value: Animatable>: CompatKeyframeTrackContent {
     public init(_ to: Value, duration: TimeInterval? = nil, spring: CompatSpring = CompatSpring(), startVelocity: Value? = nil) {}
+}
+
+public struct CompatMoveKeyframe<Value: Animatable>: CompatKeyframeTrackContent {
+    public init(_ to: Value) {}
 }
 
 public struct CompatEmptyTrackContent<Value: Animatable>: CompatKeyframeTrackContent {
@@ -497,6 +529,22 @@ public struct CompatKeyframesBuilder<Value> {
         next: B
     ) -> some CompatKeyframes<Value> where A.Value == Value, B.Value == Value {
         CompatEmptyKeyframes<Value>()
+    }
+
+    public static func buildExpression<K: CompatKeyframeTrackContent>(_ content: K) -> K where K.Value == Value {
+        content
+    }
+    public static func buildPartialBlock<K: CompatKeyframeTrackContent>(first: K) -> K where K.Value == Value {
+        first
+    }
+    public static func buildPartialBlock<A: CompatKeyframeTrackContent, B: CompatKeyframeTrackContent>(
+        accumulated: A,
+        next: B
+    ) -> some CompatKeyframeTrackContent<Value> where A.Value == Value, B.Value == Value {
+        CompatEmptyTrackContent<Value>()
+    }
+    public static func buildFinalResult<K: CompatKeyframeTrackContent>(_ content: K) -> CompatKeyframeTrack<Value, Value, K> where K.Value == Value {
+        CompatKeyframeTrack { content }
     }
 }
 

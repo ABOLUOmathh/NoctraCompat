@@ -26,6 +26,9 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatUIKit.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUICore.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUIScrollGesture.swift"
+  "$ROOT/Sources/SwiftCompat/CompatSwiftUIText.swift"
+  "$ROOT/Sources/SwiftCompat/CompatTipKit.swift"
+  "$ROOT/Sources/SwiftCompat/CompatCloudKit.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
@@ -74,10 +77,26 @@ xcrun --sdk iphoneos swiftc \
   -framework Network \
   -framework CFNetwork \
   -framework CoreTransferable \
-  -framework CoreGraphics
+  -framework CoreGraphics \
+  -framework CloudKit
 
-echo "==> [5/5] 完整性自检 (校验 277/277 符号 + 动态库依赖)"
+echo "==> [5/5] 完整性自检 (校验全量目标符号 + 动态库依赖 + @frozen SDK 核查)"
 otool -L "$BUILD/libiOS16Compat.dylib"
+
+# 输出 SDK 中新增关键类型的 @frozen 声明，方便核验 ABI 布局
+python3 - "$SDK" << 'PYFROZEN' || true
+import pathlib, re, sys
+sdk = pathlib.Path(sys.argv[1])
+targets = ["_TextRendererViewModifier", "_IndefiniteSymbolEffectModifier", "LazyState", "MoveKeyframe", "PagingScrollTargetBehavior", "UIContentUnavailableConfiguration", "UITraitOverrides", "SymbolEffectConfiguration", "CKSyncEngine", "TipUIPopoverViewController"]
+for fw in ["SwiftUI", "SwiftUICore", "UIKit", "Symbols", "CloudKit", "TipKit"]:
+    for p in (sdk / "System/Library/Frameworks" / f"{fw}.framework").rglob("arm64-apple-ios.swiftinterface"):
+        txt = p.read_text(encoding="utf-8", errors="ignore")
+        for t in targets:
+            for m in re.finditer(rf"(@frozen\s+)?(public\s+)?(struct|class|enum)\s+{t}\b[^\{{]*\{{", txt):
+                block = txt[m.start():m.start()+320].replace("\n", " ")
+                if "@frozen" in block or t in ("_TextRendererViewModifier", "_IndefiniteSymbolEffectModifier", "LazyState"):
+                    print(f"[SDK-AUDIT {fw}] {block[:240]}")
+PYFROZEN
 
 python3 - "$ROOT/required_symbols.txt" "$BUILD/libiOS16Compat.dylib" << 'PY'
 import subprocess, sys
