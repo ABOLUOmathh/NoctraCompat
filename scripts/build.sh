@@ -17,7 +17,9 @@ xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$S
 xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" \
   -O2 -fPIC -c "$ROOT/Sources/CShim/core_shims.S" -o "$BUILD/core_shims.o"
 
-echo "==> [2/5] 编译 Swift 兼容层 (arm64-apple-ios16.0, library-evolution)"
+echo "==> [2/5] 根据 SDK 生成 @frozen 布局并编译 Swift 兼容层 (arm64-apple-ios16.0, library-evolution)"
+python3 "$ROOT/scripts/gen_frozen_shapes.py" "$SDK" "$BUILD/CompatFrozenShapes.swift"
+
 SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatObservation.swift"
   "$ROOT/Sources/SwiftCompat/CompatSymbols.swift"
@@ -26,6 +28,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatUIKit.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUICore.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUIScrollGesture.swift"
+  "$BUILD/CompatFrozenShapes.swift"
 )
 
 xcrun --sdk iphoneos swiftc \

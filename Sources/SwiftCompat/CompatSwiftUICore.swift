@@ -398,44 +398,9 @@ extension View {
 }
 
 // ----------------------------------------------------------------------------
-// 13. StrokeShapeView / StrokeBorderShapeView / EnvironmentValues / UIHostingController
+// 13. EnvironmentValues / UIHostingController
+//     (StrokeShapeView / StrokeBorderShapeView 由 scripts/gen_frozen_shapes.py 按 SDK @frozen 精确生成)
 // ----------------------------------------------------------------------------
-public struct CompatStrokeShapeView<Content: Shape, Style: ShapeStyle, Background: View>: View {
-    public var shape: Content
-    public var style: Style
-    public var strokeStyle: StrokeStyle
-    public var background: Background
-
-    public init(shape: Content, style: Style, strokeStyle: StrokeStyle = StrokeStyle(), background: Background) {
-        self.shape = shape
-        self.style = style
-        self.strokeStyle = strokeStyle
-        self.background = background
-    }
-
-    public var body: some View {
-        background.overlay(shape.stroke(style, style: strokeStyle))
-    }
-}
-
-public struct CompatStrokeBorderShapeView<Content: InsettableShape, Style: ShapeStyle, Background: View>: View {
-    public var shape: Content
-    public var style: Style
-    public var strokeStyle: StrokeStyle
-    public var background: Background
-
-    public init(shape: Content, style: Style, strokeStyle: StrokeStyle = StrokeStyle(), background: Background) {
-        self.shape = shape
-        self.style = style
-        self.strokeStyle = strokeStyle
-        self.background = background
-    }
-
-    public var body: some View {
-        background.overlay(shape.strokeBorder(style, style: strokeStyle))
-    }
-}
-
 extension EnvironmentValues {
     public var _c_accessibilityPlayAnimatedImages: Bool {
         true
