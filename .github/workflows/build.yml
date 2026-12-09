@@ -1,0 +1,33 @@
+name: Build libiOS16Compat.dylib (arm64 iOS 16.0+)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios16-compat:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode environment
+        run: |
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Build libiOS16Compat.dylib
+        run: |
+          chmod +x scripts/build.sh
+          ./scripts/build.sh
+
+      - name: Upload dylib and coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: libiOS16Compat-ios16-arm64
+          path: |
+            build/libiOS16Compat.dylib
+            build/alias_report.txt
+            build/aliases.txt
+          retention-days: 30

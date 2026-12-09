@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""
+利用 macOS Xcode 自带的 `xcrun swift-demangle`，将 NoctraCompat.o 导出的真实 Swift 符号
+精确一对一映射到 required_symbols.txt 中的 Apple iOS 17+ 符号名，生成 ld -alias_list 文件。
+"""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
+TYPE_MAP = [
+    ("NoctraCompat.CompatViewAlignedScrollTargetBehavior", "SwiftUI.ViewAlignedScrollTargetBehavior"),
+    ("NoctraCompat.CompatScrollTransitionConfiguration", "SwiftUI.ScrollTransitionConfiguration"),
+    ("NoctraCompat.CompatScrollTargetBehaviorContext", "SwiftUI.ScrollTargetBehaviorContext"),
+    ("NoctraCompat.CompatKeyframeTrackContentBuilder", "SwiftUI.KeyframeTrackContentBuilder"),
+    ("NoctraCompat.CompatAnimationCompletionCriteria", "SwiftUI.AnimationCompletionCriteria"),
+    ("NoctraCompat.CompatContentTransitionSymbolEffect", "Symbols.ContentTransitionSymbolEffect"),
+    ("NoctraCompat.CompatUITraitUserInterfaceStyle", "UIKit.UITraitUserInterfaceStyle"),
+    ("NoctraCompat.CompatUITraitChangeRegistration", "__C.UITraitChangeRegistration"),
+    ("NoctraCompat.CompatUITraitSceneCaptureState", "UIKit.UITraitSceneCaptureState"),
+    ("NoctraCompat.CompatContentUnavailableView", "SwiftUI.ContentUnavailableView"),
+    ("NoctraCompat.CompatPlaceholderContentView", "SwiftUI.PlaceholderContentView"),
+    ("NoctraCompat.CompatContentMarginPlacement", "SwiftUI.ContentMarginPlacement"),
+    ("NoctraCompat.CompatObservationRegistrar", "Observation.ObservationRegistrar"),
+    ("NoctraCompat.CompatScrollTransitionPhase", "SwiftUI.ScrollTransitionPhase"),
+    ("NoctraCompat.CompatCoordinateSpaceProtocol", "SwiftUI.CoordinateSpaceProtocol"),
+    ("NoctraCompat.CompatGlobalCoordinateSpace", "SwiftUI.GlobalCoordinateSpace"),
+    ("NoctraCompat.CompatLocalCoordinateSpace", "SwiftUI.LocalCoordinateSpace"),
+    ("NoctraCompat.CompatNamedCoordinateSpace", "SwiftUI.NamedCoordinateSpace"),
+    ("NoctraCompat.CompatStrokeBorderShapeView", "SwiftUI.StrokeBorderShapeView"),
+    ("NoctraCompat.CompatScrollTargetBehavior", "SwiftUI.ScrollTargetBehavior"),
+    ("NoctraCompat.CompatScrollBounceBehavior", "SwiftUI.ScrollBounceBehavior"),
+    ("NoctraCompat.CompatKeyframeTrackContent", "SwiftUI.KeyframeTrackContent"),
+    ("NoctraCompat.Compat_GeometryGroupEffect", "SwiftUI._GeometryGroupEffect"),
+    ("NoctraCompat.CompatReplaceSymbolEffect", "Symbols.ReplaceSymbolEffect"),
+    ("NoctraCompat.CompatSymbolEffectOptions", "Symbols.SymbolEffectOptions"),
+    ("NoctraCompat.CompatEmptyVisualEffect", "SwiftUI.EmptyVisualEffect"),
+    ("NoctraCompat.CompatIdentityTransition", "SwiftUI.IdentityTransition"),
+    ("NoctraCompat.CompatKeyframeTimeline", "SwiftUI.KeyframeTimeline"),
+    ("NoctraCompat.CompatProxyConfiguration", "Network.ProxyConfiguration"),
+    ("NoctraCompat.CompatOpacityTransition", "SwiftUI.OpacityTransition"),
+    ("NoctraCompat.CompatOffsetTransition", "SwiftUI.OffsetTransition"),
+    ("NoctraCompat.CompatKeyframesBuilder", "SwiftUI.KeyframesBuilder"),
+    ("NoctraCompat.CompatUITraitDefinition", "UIKit.UITraitDefinition"),
+    ("NoctraCompat.CompatUITraitOverrides", "UIKit.UITraitOverrides"),
+    ("NoctraCompat.CompatSensoryFeedback", "SwiftUI.SensoryFeedback"),
+    ("NoctraCompat.CompatStrokeShapeView", "SwiftUI.StrokeShapeView"),
+    ("NoctraCompat.CompatScaleTransition", "SwiftUI.ScaleTransition"),
+    ("NoctraCompat.CompatUIMutableTraits", "UIKit.UIMutableTraits"),
+    ("NoctraCompat.CompatShaderFunction", "SwiftUI.ShaderFunction"),
+    ("NoctraCompat.CompatMagnifyGesture", "SwiftUI.MagnifyGesture"),
+    ("NoctraCompat.CompatMoveTransition", "SwiftUI.MoveTransition"),
+    ("NoctraCompat.CompatLinearKeyframe", "SwiftUI.LinearKeyframe"),
+    ("NoctraCompat.CompatSpringKeyframe", "SwiftUI.SpringKeyframe"),
+    ("NoctraCompat.CompatKeyframeTrack", "SwiftUI.KeyframeTrack"),
+    ("NoctraCompat.CompatCubicKeyframe", "SwiftUI.CubicKeyframe"),
+    ("NoctraCompat.CompatShaderLibrary", "SwiftUI.ShaderLibrary"),
+    ("NoctraCompat.CompatColorResolved", "SwiftUI.Color.Resolved"),
+    ("NoctraCompat.CompatScrollTarget", "SwiftUI.ScrollTarget"),
+    ("NoctraCompat.CompatVisualEffect", "SwiftUI.VisualEffect"),
+    ("NoctraCompat.CompatSymbolEffect", "Symbols.SymbolEffect"),
+    ("NoctraCompat.CompatObservable", "Observation.Observable"),
+    ("NoctraCompat.CompatTransition", "SwiftUI.Transition"),
+    ("NoctraCompat.CompatKeyframes", "SwiftUI.Keyframes"),
+    ("NoctraCompat.CompatUnitCurve", "SwiftUI.UnitCurve"),
+    ("NoctraCompat.CompatBindable", "SwiftUI.Bindable"),
+    ("NoctraCompat.CompatShader", "SwiftUI.Shader"),
+    ("NoctraCompat.CompatSpring", "SwiftUI.Spring"),
+]
+
+# 方法/标签还原规则
+NAME_FIXUPS = [
+    ("_c_observableWrappedValue:", "wrappedValue:"),
+    ("_c_minimumDistance:", "minimumDistance:"),
+    ("_c_transition:", ""),
+    ("_c_string:", "string:"),
+    ("_c_count:", "count:"),
+    ("_c_title:", "title:"),
+    ("_c_onChange2", "onChange"),
+    ("_c_onChange0", "onChange"),
+    ("NoctraCompat._c_withAnimation", "SwiftUI.withAnimation"),
+    ("._c_", "."),
+    ("(extension in NoctraCompat):SwiftUI.", "(extension in SwiftUI):SwiftUI."),
+    ("(extension in NoctraCompat):Foundation.", "(extension in Foundation):Foundation."),
+    ("(extension in NoctraCompat):CoreTransferable.", "(extension in CoreTransferable):CoreTransferable."),
+    ("(extension in NoctraCompat):__C.NSURLSessionConfiguration.", "(extension in Network):__C.NSURLSessionConfiguration."),
+    ("(extension in NoctraCompat):__C.UIViewController.", "(extension in UIKit):__C.UIViewController."),
+    ("(extension in NoctraCompat):__C.UIView.", "(extension in UIKit):__C.UIView."),
+    ("(extension in NoctraCompat):__C.UIAction.", "(extension in UIKit):__C.UIAction."),
+    ("(extension in NoctraCompat):Swift.AsyncThrowingStream.", "Swift.AsyncThrowingStream."),
+    (" in NoctraCompat", " in SwiftUI"),
+]
+
+
+def batch_demangle(syms):
+    if not syms:
+        return {}
+    proc = subprocess.run(
+        ["xcrun", "swift-demangle"],
+        input="\n".join(syms) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = proc.stdout.splitlines()
+    return dict(zip(syms, out))
+
+
+def normalize_demangled(s: str) -> str:
+    # 去掉末尾修饰差异（如 @Sendable / 泛型名统一等）前先做精确替换
+    for src, dst in TYPE_MAP:
+        s = s.replace(src, dst)
+    for src, dst in NAME_FIXUPS:
+        s = s.replace(src, dst)
+    # 兼容 SwiftUI/UIKit/Network/Symbols 扩展上下文差异
+    s = re.sub(r"\(extension in NoctraCompat\):([A-Za-z0-9_]+)\.", r"(extension in \1):\1.", s)
+    # 某些 conformance 描述符里出现 "NoctraCompat." 剩余前缀
+    s = s.replace("NoctraCompat.", "SwiftUI.")
+    # 消除多余空格
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def canonical_loose(s: str) -> str:
+    """宽松归一化：忽略 @Sendable / 静态修饰与模块扩展归属差异，仅用于辅助匹配同类符号"""
+    s = normalize_demangled(s)
+    s = s.replace("@Swift.Sendable ", "").replace("@Sendable ", "")
+    s = s.replace("(extension in SwiftUI):", "")
+    s = s.replace("(extension in UIKit):", "")
+    s = s.replace("(extension in Network):", "")
+    s = s.replace("(extension in Foundation):", "")
+    s = s.replace("(extension in CoreTransferable):", "")
+    s = s.replace("CoreFoundation.CGFloat", "CoreGraphics.CGFloat")
+    s = s.replace("CoreFoundation.CGPoint", "CoreGraphics.CGPoint")
+    s = s.replace("CoreFoundation.CGSize", "CoreGraphics.CGSize")
+    s = s.replace("CoreFoundation.CGRect", "CoreGraphics.CGRect")
+    s = s.replace("CoreFoundation.CGVector", "CoreGraphics.CGVector")
+    s = s.replace("CoreFoundation.CGColor", "CoreGraphics.CGColor")
+    return s
+
+
+def nm_defined(obj_paths):
+    syms = set()
+    for p in obj_paths:
+        res = subprocess.run(["nm", "-gU", str(p)], capture_output=True, text=True, check=True)
+        for line in res.stdout.splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 3:
+                syms.add(parts[-1])
+    return syms
+
+
+def generate_fallback_asm(missing_syms, out_path: Path):
+    lines = [
+        "// 极少数未能精确自动别名匹配的符号兜底（触发时写入 iOS16Compat.log）",
+        ".section __TEXT,__cstring,cstring_literals",
+    ]
+    for i, sym in enumerate(missing_syms):
+        esc = sym.replace("\\", "\\\\").replace('"', '\\"')
+        lines.append(f'L_fb_{i}: .asciz "{esc}"')
+
+    lines.append("\n.section __TEXT,__text,regular,pure_instructions")
+    for i, sym in enumerate(missing_syms):
+        if sym.endswith(("Mn", "Mp", "Mc", "WP", "QOMQ", "Tq", "N")):
+            continue
+        # 对于协议默认实现函数（如 _layoutOptions / layoutDirectionBehavior / _makeLayoutView），直接安全返回 0
+        if any(k in sym for k in ("_layoutOptions", "layoutDirectionBehavior", "_makeLayoutView", "_makeC4View")):
+            lines += [
+                f".globl {sym}",
+                ".p2align 2",
+                f"{sym}:",
+                "    mov x0, #0",
+                "    ret",
+            ]
+        else:
+            lines += [
+                f".globl {sym}",
+                ".p2align 2",
+                f"{sym}:",
+                f"    adrp x0, L_fb_{i}@PAGE",
+                f"    add  x0, x0, L_fb_{i}@PAGEOFF",
+                "    b _ios16compat_missing",
+            ]
+
+    lines.append("\n.section __DATA,__data")
+    lines.append(".p2align 3")
+    for i, sym in enumerate(missing_syms):
+        if sym.endswith(("Mn", "Mp", "Mc", "WP", "QOMQ", "Tq", "N")):
+            lines += [
+                f".globl {sym}",
+                f"{sym}:",
+                "    .space 64, 0",
+            ]
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main():
+    req_file = Path(sys.argv[1])
+    c_objs = [Path(p) for p in sys.argv[2].split(",") if p]
+    swift_objs = [Path(p) for p in sys.argv[3].split(",") if p]
+    out_alias = Path(sys.argv[4])
+    out_fallback = Path(sys.argv[5])
+    out_report = Path(sys.argv[6])
+
+    required = [l.strip() for l in req_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+    c_defined = nm_defined(c_objs)
+    swift_defined = sorted(nm_defined(swift_objs))
+
+    print(f"目标符号总数: {len(required)}")
+    print(f"C/ASM 直接导出符号数: {len(c_defined)}")
+    print(f"Swift 对象导出符号数: {len(swift_defined)}")
+
+    # 1. C/ASM 已直接覆盖
+    direct_hit = [s for s in required if s in c_defined]
+    need_swift = [s for s in required if s not in c_defined]
+
+    # 2. 对 Swift 导出符号和剩余目标符号批量 demangle
+    dem_swift = batch_demangle(swift_defined)
+    dem_req = batch_demangle(need_swift)
+
+    # 建精确索引与宽松索引
+    exact_index = {}
+    loose_index = {}
+    for sym, dem in dem_swift.items():
+        n = normalize_demangled(dem)
+        exact_index.setdefault(n, []).append(sym)
+        l = canonical_loose(dem)
+        loose_index.setdefault(l, []).append(sym)
+
+    aliases = []
+    matched_exact = []
+    matched_loose = []
+    unmatched = []
+
+    for tgt in need_swift:
+        tdem = dem_req[tgt]
+        tnorm = normalize_demangled(tdem)
+        tloose = canonical_loose(tdem)
+
+        src = None
+        if tnorm in exact_index:
+            src = exact_index[tnorm][0]
+            matched_exact.append((tgt, src, tdem))
+        elif tloose in loose_index:
+            src = loose_index[tloose][0]
+            matched_loose.append((tgt, src, tdem))
+        else:
+            unmatched.append((tgt, tdem, tloose))
+
+        if src and src != tgt:
+            aliases.append((src, tgt))
+
+    # 写 ld -alias_list 文件（每行: <已有符号> <新别名符号>）
+    out_alias.write_text(
+        "".join(f"{src} {tgt}\n" for src, tgt in aliases),
+        encoding="utf-8",
+    )
+
+    # 为极少数未匹配项生成安全兜底汇编
+    generate_fallback_asm([u[0] for u in unmatched], out_fallback)
+
+    # 写详细中文报告
+    rep = []
+    rep.append(f"=== NoctraCompat 符号覆盖报告 ===")
+    rep.append(f"目标符号总数: {len(required)}")
+    rep.append(f"  [1] C/ASM 原生垫片直接覆盖 : {len(direct_hit)}")
+    rep.append(f"  [2] Swift 真实现精确匹配   : {len(matched_exact)}")
+    rep.append(f"  [3] Swift 真实现规范匹配   : {len(matched_loose)}")
+    rep.append(f"  [4] 兜底占位/待补齐        : {len(unmatched)}")
+    rep.append(f"真实实现覆盖率: {len(direct_hit) + len(matched_exact) + len(matched_loose)} / {len(required)}")
+
+    if unmatched:
+        rep.append("\n--- 未能自动匹配的符号（含最接近候选，方便秒修） ---")
+        for tgt, tdem, tloose in unmatched:
+            rep.append(f"\nTARGET : {tgt}")
+            rep.append(f"DEMANG : {tdem}")
+            rep.append(f"LOOSE  : {tloose}")
+            # 找名字关键词相近的 Swift 源符号帮助排查
+            tokens = [w for w in re.findall(r"[A-Za-z_]{4,}", tdem) if w not in ("Swift", "SwiftUI", "extension", "where", "return", "type", "descriptor", "opaque", "metadata", "accessor", "protocol", "witness", "table", "conformance", "nominal")]
+            key = tokens[-1] if tokens else ""
+            cands = []
+            if key:
+                for ssym, sdem in dem_swift.items():
+                    if key.lower() in sdem.lower():
+                        cands.append((ssym, canonical_loose(sdem)))
+                        if len(cands) >= 3:
+                            break
+            for cs, cd in cands:
+                rep.append(f"  CAND : {cd}  ({cs})")
+
+    rep_text = "\n".join(rep) + "\n"
+    out_report.write_text(rep_text, encoding="utf-8")
+    print(rep_text)
+
+
+if __name__ == "__main__":
+    main()

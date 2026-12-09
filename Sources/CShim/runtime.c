@@ -1,0 +1,87 @@
+// libiOS16Compat runtime part (C).
+// - diagnostic trap for iOS 17+ APIs that are not implemented yet
+// - small real implementations that are easier in C
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <dlfcn.h>
+#include <os/log.h>
+
+// Modern CrashReporter annotation: shows up as "Application Specific Information"
+// (field "asi") in the .ips crash log, so we can see exactly which API was hit.
+struct crashreporter_annotations_t {
+    uint64_t version;
+    uint64_t message;
+    uint64_t signature_string;
+    uint64_t backtrace;
+    uint64_t message2;
+    uint64_t thread;
+    uint64_t dialog_mode;
+    uint64_t abort_cause;
+};
+__attribute__((used, section("__DATA,__crash_info")))
+struct crashreporter_annotations_t gCRAnnotations = {5, 0, 0, 0, 0, 0, 0, 0};
+
+static char g_msg[1024];
+
+static void compat_log_file(const char *line) {
+    const char *home = getenv("HOME");
+    if (!home) return;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/iOS16Compat.log", home);
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) {
+        snprintf(path, sizeof path, "%s/tmp/iOS16Compat.log", home);
+        fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    }
+    if (fd >= 0) {
+        write(fd, line, strlen(line));
+        write(fd, "\n", 1);
+        close(fd);
+    }
+}
+
+// Called (via tail branch) from every generated trap stub. x0 = symbol name.
+// lr still points into the caller, so we can report the call site.
+__attribute__((noreturn, noinline, used))
+void ios16compat_missing(const char *name) {
+    void *caller = __builtin_return_address(0);
+    Dl_info info;
+    const char *img = "?";
+    uintptr_t off = 0;
+    if (dladdr(caller, &info) && info.dli_fname) {
+        img = strrchr(info.dli_fname, '/') ? strrchr(info.dli_fname, '/') + 1 : info.dli_fname;
+        off = (uintptr_t)caller - (uintptr_t)info.dli_fbase;
+    }
+    snprintf(g_msg, sizeof g_msg,
+             "[iOS16Compat] iOS17+ API not implemented yet: %s (called from %s+0x%lx)",
+             name, img, (unsigned long)off);
+    gCRAnnotations.message = (uint64_t)(uintptr_t)g_msg;
+    os_log_fault(OS_LOG_DEFAULT, "%{public}s", g_msg);
+    compat_log_file(g_msg);
+    abort();
+}
+
+__attribute__((constructor))
+static void compat_init(void) {
+    os_log(OS_LOG_DEFAULT, "[iOS16Compat] loaded");
+}
+
+// ---------------------------------------------------------------- Accelerate
+// iOS 16.4 added the "new LAPACK" ILP64 entry points. Forward to the classic
+// 32-bit-int interface which exists on every iOS 16 release.
+extern void cblas_sgemm(int Order, int TransA, int TransB, int M, int N, int K,
+                        float alpha, const float *A, int lda, const float *B, int ldb,
+                        float beta, float *C, int ldc);
+
+void compat_cblas_sgemm_ilp64(int Order, int TransA, int TransB, long M, long N, long K,
+                              float alpha, const float *A, long lda, const float *B, long ldb,
+                              float beta, float *C, long ldc) __asm__("_cblas_sgemm$NEWLAPACK$ILP64");
+void compat_cblas_sgemm_ilp64(int Order, int TransA, int TransB, long M, long N, long K,
+                              float alpha, const float *A, long lda, const float *B, long ldb,
+                              float beta, float *C, long ldc) {
+    cblas_sgemm(Order, TransA, TransB, (int)M, (int)N, (int)K, alpha, A, (int)lda, B, (int)ldb, beta, C, (int)ldc);
+}

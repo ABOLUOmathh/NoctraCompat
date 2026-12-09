@@ -1,0 +1,451 @@
+import Foundation
+import SwiftUI
+import UIKit
+import Darwin
+
+// ============================================================================
+// SwiftUI iOS 17+ 核心兼容层（高调用量 UI / 状态 / 导航 / 动画 / 弹窗）
+// 目标部署版本: arm64-apple-ios16.0
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. Text.foregroundStyle(_:)  (Noctra 中高达 1,078 处调用!)
+//    目标: _$s7SwiftUI4TextV15foregroundStyleyACxAA05ShapeE0RzlF
+// ----------------------------------------------------------------------------
+extension Text {
+    public func _c_foregroundStyle<S: ShapeStyle>(_ style: S) -> Text {
+        if let color = style as? Color {
+            return self.foregroundColor(color)
+        }
+        if style is HierarchicalShapeStyle {
+            return self.foregroundColor(.secondary)
+        }
+        return self
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 2. View.onChange(of:initial:_:) 两个重载 (Noctra 中 383 处调用!)
+//    目标:
+//      _$s7SwiftUI4ViewPAAE8onChange2of7initial_Qrqd___Sbyqd___qd__tctSQRd__lF (+QOMQ)
+//      _$s7SwiftUI4ViewPAAE8onChange2of7initial_Qrqd___SbyyctSQRd__lF (+QOMQ)
+// ----------------------------------------------------------------------------
+private struct CompatOnChange2Modifier<V: Equatable>: ViewModifier {
+    let value: V
+    let initial: Bool
+    let action: (V, V) -> Void
+    @State private var previous: V
+    @State private var didFireInitial = false
+
+    init(value: V, initial: Bool, action: @escaping (V, V) -> Void) {
+        self.value = value
+        self.initial = initial
+        self.action = action
+        self._previous = State(initialValue: value)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                if initial && !didFireInitial {
+                    didFireInitial = true
+                    previous = value
+                    action(value, value)
+                }
+            }
+            .onChange(of: value) { newValue in
+                let old = previous
+                previous = newValue
+                action(old, newValue)
+            }
+    }
+}
+
+private struct CompatOnChange0Modifier<V: Equatable>: ViewModifier {
+    let value: V
+    let initial: Bool
+    let action: () -> Void
+    @State private var didFireInitial = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                if initial && !didFireInitial {
+                    didFireInitial = true
+                    action()
+                }
+            }
+            .onChange(of: value) { _ in
+                action()
+            }
+    }
+}
+
+extension View {
+    public func _c_onChange2<V: Equatable>(
+        of value: V,
+        initial: Bool = false,
+        _ action: @escaping (_ oldValue: V, _ newValue: V) -> Void
+    ) -> some View {
+        self.modifier(CompatOnChange2Modifier(value: value, initial: initial, action: action))
+    }
+
+    public func _c_onChange0<V: Equatable>(
+        of value: V,
+        initial: Bool = false,
+        _ action: @escaping () -> Void
+    ) -> some View {
+        self.modifier(CompatOnChange0Modifier(value: value, initial: initial, action: action))
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 3. SwiftUI.Bindable (63+ 处调用，配合 CompatObservable 使用)
+// ----------------------------------------------------------------------------
+@dynamicMemberLookup
+@propertyWrapper
+public struct CompatBindable<Value> {
+    public var wrappedValue: Value
+
+    public var projectedValue: CompatBindable<Value> {
+        self
+    }
+
+    public init(wrappedValue: Value) {
+        self.wrappedValue = wrappedValue
+    }
+}
+
+extension CompatBindable where Value: AnyObject, Value: CompatObservable {
+    public init(_c_observableWrappedValue wrappedValue: Value) {
+        self.wrappedValue = wrappedValue
+    }
+}
+
+extension CompatBindable where Value: AnyObject {
+    public subscript<Subject>(
+        dynamicMember keyPath: ReferenceWritableKeyPath<Value, Subject>
+    ) -> Binding<Subject> {
+        let obj = wrappedValue
+        return Binding<Subject>(
+            get: { obj[keyPath: keyPath] },
+            set: { obj[keyPath: keyPath] = $0 }
+        )
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 4. ToolbarItemPlacement.topBarLeading / topBarTrailing
+// ----------------------------------------------------------------------------
+extension ToolbarItemPlacement {
+    public static var _c_topBarLeading: ToolbarItemPlacement {
+        .navigationBarLeading
+    }
+
+    public static var _c_topBarTrailing: ToolbarItemPlacement {
+        .navigationBarTrailing
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 5. View.navigationDestination(item:destination:)
+// ----------------------------------------------------------------------------
+extension View {
+    public func _c_navigationDestination<D: Hashable, C: View>(
+        item: Binding<D?>,
+        @ViewBuilder destination: @escaping (D) -> C
+    ) -> some View {
+        let isPresented = Binding<Bool>(
+            get: { item.wrappedValue != nil },
+            set: { if !$0 { item.wrappedValue = nil } }
+        )
+        return self.navigationDestination(isPresented: isPresented) {
+            if let value = item.wrappedValue {
+                destination(value)
+            } else {
+                EmptyView()
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 6. ContentUnavailableView
+// ----------------------------------------------------------------------------
+public struct CompatContentUnavailableView<Label: View, Description: View, Actions: View>: View {
+    private let label: Label
+    private let description: Description
+    private let actions: Actions
+
+    public init(
+        @ViewBuilder label: () -> Label,
+        @ViewBuilder description: () -> Description = { EmptyView() },
+        @ViewBuilder actions: () -> Actions = { EmptyView() }
+    ) {
+        self.label = label()
+        self.description = description()
+        self.actions = actions()
+    }
+
+    public var body: some View {
+        VStack(spacing: 12) {
+            label
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+            description
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+            actions
+                .padding(.top, 4)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 7. Color.Resolved (@frozen 4-Float HFA, 精确匹配 Noctra 反汇编 s0..s3) & Color.resolve(in:)
+// ----------------------------------------------------------------------------
+@frozen
+public struct CompatColorResolved: Hashable {
+    public var linearRed: Float
+    public var linearGreen: Float
+    public var linearBlue: Float
+    public var opacity: Float
+
+    public init(linearRed: Float, linearGreen: Float, linearBlue: Float, opacity: Float) {
+        self.linearRed = linearRed
+        self.linearGreen = linearGreen
+        self.linearBlue = linearBlue
+        self.opacity = opacity
+    }
+
+    private static func linearToSRGB(_ c: Float) -> Float {
+        if c <= 0.0031308 { return c * 12.92 }
+        return 1.055 * powf(max(c, 0), 1.0 / 2.4) - 0.055
+    }
+
+    public var red: Float { Self.linearToSRGB(linearRed) }
+    public var green: Float { Self.linearToSRGB(linearGreen) }
+    public var blue: Float { Self.linearToSRGB(linearBlue) }
+
+    public var cgColor: CGColor {
+        UIColor(
+            red: CGFloat(red),
+            green: CGFloat(green),
+            blue: CGFloat(blue),
+            alpha: CGFloat(opacity)
+        ).cgColor
+    }
+}
+
+extension Color {
+    private static func srgbToLinear(_ c: Float) -> Float {
+        if c <= 0.04045 { return c / 12.92 }
+        return powf((c + 0.055) / 1.055, 2.4)
+    }
+
+    public func _c_resolve(in environment: EnvironmentValues) -> CompatColorResolved {
+        let uiColor = UIColor(self)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return CompatColorResolved(
+                linearRed: Self.srgbToLinear(Float(r)),
+                linearGreen: Self.srgbToLinear(Float(g)),
+                linearBlue: Self.srgbToLinear(Float(b)),
+                opacity: Float(a)
+            )
+        }
+        var w: CGFloat = 0
+        if uiColor.getWhite(&w, alpha: &a) {
+            let lin = Self.srgbToLinear(Float(w))
+            return CompatColorResolved(linearRed: lin, linearGreen: lin, linearBlue: lin, opacity: Float(a))
+        }
+        return CompatColorResolved(linearRed: 0.5, linearGreen: 0.5, linearBlue: 0.5, opacity: 1.0)
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 8. SensoryFeedback & View.sensoryFeedback(_:trigger:)
+// ----------------------------------------------------------------------------
+public struct CompatSensoryFeedback: Equatable {
+    public struct Weight: Equatable {
+        public let raw: Int
+        public static var light: Weight { Weight(raw: 0) }
+        public static var medium: Weight { Weight(raw: 1) }
+        public static var heavy: Weight { Weight(raw: 2) }
+    }
+
+    public let weight: Weight
+    public let intensity: Double
+
+    public static func impact(weight: Weight = .medium, intensity: Double = 1.0) -> CompatSensoryFeedback {
+        CompatSensoryFeedback(weight: weight, intensity: intensity)
+    }
+
+    func triggerFeedback() {
+        let style: UIImpactFeedbackGenerator.FeedbackStyle
+        switch weight.raw {
+        case 0: style = .light
+        case 2: style = .heavy
+        default: style = .medium
+        }
+        let gen = UIImpactFeedbackGenerator(style: style)
+        gen.impactOccurred(intensity: CGFloat(max(0, min(1, intensity))))
+    }
+}
+
+extension View {
+    public func _c_sensoryFeedback<T: Equatable>(
+        _ feedback: CompatSensoryFeedback,
+        trigger: T
+    ) -> some View {
+        self.onChange(of: trigger) { _ in
+            feedback.triggerFeedback()
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 9. withAnimation(_:completionCriteria:_:completion:) & AnimationCompletionCriteria
+// ----------------------------------------------------------------------------
+public struct CompatAnimationCompletionCriteria: Equatable {
+    public let raw: Int
+    public static var logicallyComplete: CompatAnimationCompletionCriteria { .init(raw: 0) }
+    public static var removed: CompatAnimationCompletionCriteria { .init(raw: 1) }
+}
+
+public func _c_withAnimation<Result>(
+    _ animation: Animation? = .default,
+    completionCriteria: CompatAnimationCompletionCriteria = .logicallyComplete,
+    _ body: () throws -> Result,
+    completion: @escaping () -> Void
+) rethrows -> Result {
+    let result = try SwiftUI.withAnimation(animation, body)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+        completion()
+    }
+    return result
+}
+
+// ----------------------------------------------------------------------------
+// 10. PlaceholderContentView & View.animation(_:body:) & _GeometryGroupEffect
+// ----------------------------------------------------------------------------
+public struct CompatPlaceholderContentView<Value>: View {
+    private let _content: AnyView
+
+    public init<V: View>(_ view: V) {
+        self._content = AnyView(view)
+    }
+
+    public var body: some View {
+        _content
+    }
+}
+
+extension View {
+    public func _c_animation<V: View>(
+        _ animation: Animation?,
+        @ViewBuilder body: (CompatPlaceholderContentView<Self>) -> V
+    ) -> some View {
+        body(CompatPlaceholderContentView(self))
+            .animation(animation, value: 0)
+    }
+}
+
+@frozen
+public struct Compat_GeometryGroupEffect: ViewModifier {
+    public init() {}
+    public func body(content: Content) -> some View {
+        content
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 11. ContentTransition.numericText(value:) & .symbolEffect
+// ----------------------------------------------------------------------------
+extension ContentTransition {
+    public static func _c_numericText(value: Double) -> ContentTransition {
+        .numericText()
+    }
+
+    public static func _c_symbolEffect<T: CompatContentTransitionSymbolEffect & CompatSymbolEffect>(
+        _ effect: T,
+        options: CompatSymbolEffectOptions = .default
+    ) -> ContentTransition {
+        .identity
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 12. presentationBackground / presentationCornerRadius (iOS 16.4+, 16.0~16.3.1 缺失)
+// ----------------------------------------------------------------------------
+extension View {
+    public func _c_presentationBackground<S: ShapeStyle>(_ style: S) -> some View {
+        self
+    }
+
+    public func _c_presentationBackground<V: View>(
+        alignment: Alignment = .center,
+        @ViewBuilder content: () -> V
+    ) -> some View {
+        self
+    }
+
+    public func _c_presentationCornerRadius(_ cornerRadius: CGFloat?) -> some View {
+        self
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 13. StrokeShapeView / StrokeBorderShapeView / EnvironmentValues / UIHostingController
+// ----------------------------------------------------------------------------
+public struct CompatStrokeShapeView<Content: Shape, Style: ShapeStyle, Background: View>: View {
+    public var shape: Content
+    public var style: Style
+    public var strokeStyle: StrokeStyle
+    public var background: Background
+
+    public init(shape: Content, style: Style, strokeStyle: StrokeStyle = StrokeStyle(), background: Background) {
+        self.shape = shape
+        self.style = style
+        self.strokeStyle = strokeStyle
+        self.background = background
+    }
+
+    public var body: some View {
+        background.overlay(shape.stroke(style, style: strokeStyle))
+    }
+}
+
+public struct CompatStrokeBorderShapeView<Content: InsettableShape, Style: ShapeStyle, Background: View>: View {
+    public var shape: Content
+    public var style: Style
+    public var strokeStyle: StrokeStyle
+    public var background: Background
+
+    public init(shape: Content, style: Style, strokeStyle: StrokeStyle = StrokeStyle(), background: Background) {
+        self.shape = shape
+        self.style = style
+        self.strokeStyle = strokeStyle
+        self.background = background
+    }
+
+    public var body: some View {
+        background.overlay(shape.strokeBorder(style, style: strokeStyle))
+    }
+}
+
+extension EnvironmentValues {
+    public var _c_accessibilityPlayAnimatedImages: Bool {
+        true
+    }
+}
+
+extension UIHostingController {
+    public var _c_safeAreaRegions: SafeAreaRegions {
+        get { .all }
+        set { _ = newValue }
+    }
+}
