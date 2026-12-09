@@ -9,6 +9,8 @@
 #include <unistd.h>
 #include <dlfcn.h>
 #include <os/log.h>
+#include <objc/runtime.h>
+#include <objc/message.h>
 
 // Modern CrashReporter annotation: shows up as "Application Specific Information"
 // (field "asi") in the .ips crash log, so we can see exactly which API was hit.
@@ -92,8 +94,56 @@ const void *g_arraybuf_anyobject_meta = NULL;
 __attribute__((used, aligned(8)))
 void *_compat_gge_wp_storage[16] __asm__("_$s7SwiftUI20_GeometryGroupEffectVAA12ViewModifierAAWP");
 
+// ============================================================================
+// iOS 17+ UIKit ObjC Selector 运行时动态补齐 (class_addMethod 仅在系统缺失时注入)
+// ============================================================================
+static long compat_ret_long_1(id self, SEL _cmd) { return 1; } // UISceneCaptureStateInactive / UIImageDynamicRangeStandard
+static long compat_ret_long_0(id self, SEL _cmd) { return 0; }
+static signed char compat_ret_no(id self, SEL _cmd) { return 0; }
+static void compat_noop_0(id self, SEL _cmd) {}
+static void compat_noop_1(id self, SEL _cmd, id a) {}
+static void compat_noop_bool(id self, SEL _cmd, signed char b) {}
+static void compat_noop_long(id self, SEL _cmd, long v) {}
+extern id objc_autorelease(id obj);
+static id compat_tc_with_dynamic_range(id self, SEL _cmd, long range) {
+    // +[UITraitCollection traitCollectionWithImageDynamicRange:] -> 返回 autoreleased 空 UITraitCollection
+    id obj = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("new"));
+    return objc_autorelease(obj);
+}
+
+static void compat_install_objc_selectors(void) {
+    Class tcCls = objc_getClass("UITraitCollection");
+    if (tcCls) {
+        class_addMethod(tcCls, sel_registerName("sceneCaptureState"), (IMP)compat_ret_long_1, "q@:");
+        class_addMethod(tcCls, sel_registerName("imageDynamicRange"), (IMP)compat_ret_long_1, "q@:");
+        class_addMethod(object_getClass((id)tcCls), sel_registerName("traitCollectionWithImageDynamicRange:"), (IMP)compat_tc_with_dynamic_range, "@@:q");
+    }
+    Class imgCls = objc_getClass("UIImage");
+    if (imgCls) {
+        class_addMethod(imgCls, sel_registerName("isHighDynamicRange"), (IMP)compat_ret_no, "c@:");
+    }
+    Class imgViewCls = objc_getClass("UIImageView");
+    if (imgViewCls) {
+        class_addMethod(imgViewCls, sel_registerName("preferredImageDynamicRange"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(imgViewCls, sel_registerName("setPreferredImageDynamicRange:"), (IMP)compat_noop_long, "v@:q");
+        class_addMethod(imgViewCls, sel_registerName("effectiveImageDynamicRange"), (IMP)compat_ret_long_1, "q@:");
+    }
+    Class vcCls = objc_getClass("UIViewController");
+    if (vcCls) {
+        class_addMethod(vcCls, sel_registerName("viewIsAppearing:"), (IMP)compat_noop_bool, "v@:c");
+        class_addMethod(vcCls, sel_registerName("updateTraitsIfNeeded"), (IMP)compat_noop_0, "v@:");
+        class_addMethod(vcCls, sel_registerName("unregisterForTraitChanges:"), (IMP)compat_noop_1, "v@:@");
+    }
+    Class viewCls = objc_getClass("UIView");
+    if (viewCls) {
+        class_addMethod(viewCls, sel_registerName("updateTraitsIfNeeded"), (IMP)compat_noop_0, "v@:");
+        class_addMethod(viewCls, sel_registerName("unregisterForTraitChanges:"), (IMP)compat_noop_1, "v@:@");
+    }
+}
+
 __attribute__((constructor))
 static void compat_init_swift_metadata(void) {
+    compat_install_objc_selectors();
     const void *anyobj_meta = (const void *)(_compat_anyobject_fullmeta + 8);
     g_array_anyobject_meta = _compat_array_ma(0, anyobj_meta).metadata;
     g_carray_anyobject_meta = _compat_carray_ma(0, anyobj_meta).metadata;
