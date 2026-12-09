@@ -398,9 +398,28 @@ extension View {
 }
 
 // ----------------------------------------------------------------------------
-// 13. EnvironmentValues / UIHostingController
-//     (StrokeShapeView / StrokeBorderShapeView 由 scripts/gen_frozen_shapes.py 按 SDK @frozen 精确生成)
+// 13. StrokeShapeView / StrokeBorderShapeView (@frozen 精确对齐 Apple SwiftUICore 布局)
+//     以及 EnvironmentValues / UIHostingController
 // ----------------------------------------------------------------------------
+@frozen
+public struct CompatStrokeShapeView<Content: Shape, Style: ShapeStyle, Background: View>: View {
+    public var view: ModifiedContent<_ShapeView<_StrokedShape<Content>, Style>, _BackgroundModifier<Background>>
+
+    public var body: some View {
+        view
+    }
+}
+
+@frozen
+public struct CompatStrokeBorderShapeView<Content: InsettableShape, Style: ShapeStyle, Background: View>: View {
+    public var shape: Content
+    public var view: ModifiedContent<_ShapeView<_StrokedShape<Content.InsetShape>, Style>, _BackgroundModifier<Background>>
+
+    public var body: some View {
+        view
+    }
+}
+
 extension EnvironmentValues {
     public var _c_accessibilityPlayAnimatedImages: Bool {
         true
