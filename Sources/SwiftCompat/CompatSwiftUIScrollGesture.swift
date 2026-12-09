@@ -98,11 +98,13 @@ public struct CompatMagnifyGesture: Gesture {
         self.minimumScaleDelta = minimumScaleDelta
     }
 
-    public var body: some Gesture {
-        MagnificationGesture(minimumScaleDelta: minimumScaleDelta)
-            .map { scale in
-                Value(magnification: scale)
-            }
+    public var body: AnyGesture<Value> {
+        AnyGesture(
+            MagnificationGesture(minimumScaleDelta: minimumScaleDelta)
+                .map { scale in
+                    Value(magnification: scale)
+                }
+        )
     }
 }
 

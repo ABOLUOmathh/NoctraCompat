@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-ios16-compat:
     runs-on: macos-15
@@ -19,10 +22,9 @@ jobs:
 
       - name: Build libiOS16Compat.dylib
         run: |
-          mkdir -p build
           chmod +x scripts/build.sh
           set -o pipefail
-          ./scripts/build.sh 2>&1 | tee build/build.log
+          ./scripts/build.sh 2>&1 | tee build.log
 
       - name: Upload dylib and build logs
         if: always()
@@ -33,5 +35,24 @@ jobs:
             build/libiOS16Compat.dylib
             build/alias_report.txt
             build/aliases.txt
-            build/build.log
+            build.log
           retention-days: 30
+
+      - name: Publish outputs to latest-build pre-release
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest-build --yes || true
+          git push origin :refs/tags/latest-build || true
+          FILES=()
+          for f in build.log build/alias_report.txt build/aliases.txt build/libiOS16Compat.dylib; do
+            [ -f "$f" ] && FILES+=("$f")
+          done
+          if [ "${#FILES[@]}" -gt 0 ]; then
+            gh release create latest-build "${FILES[@]}" \
+              --target "${{ github.sha }}" \
+              --prerelease \
+              --title "Latest Build (#${{ github.run_number }})" \
+              --notes "Automated arm64 iOS 16.0+ build outputs."
+          fi
