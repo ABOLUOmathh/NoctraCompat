@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-ios16-compat
+  cancel-in-progress: true
+
 jobs:
   build-ios16-compat:
     runs-on: macos-15
