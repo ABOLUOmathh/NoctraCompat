@@ -315,7 +315,8 @@ _compat_swift_release_body:
     ldp x4,  x5,  [sp, #48]
     ldp x2,  x3,  [sp, #32]
     ldp x0,  x1,  [sp, #16]
-    ldp x29, x30, [sp], #528
+    ldp x29, x30, [sp]
+    add sp,  sp,  #528
     ret
 
 .macro DEF_SWIFT_RR_REG n
@@ -335,7 +336,8 @@ _swift_retain_x\n:
 .p2align 2
 _swift_release_x\n:
     cbz x\n, 2f
-    stp x29, x30, [sp, #-528]!
+    sub sp, sp, #528
+    stp x29, x30, [sp]
     mov x29, sp
     stp x0, x1, [sp, #16]
     mov x0, x\n
