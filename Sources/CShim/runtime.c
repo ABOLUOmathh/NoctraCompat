@@ -78,8 +78,8 @@ static void compat_init(void) {
 extern const void *swift_getWitnessTable(const void *conformance, const void *type, const void *const *instantiationArgs);
 extern const char _compat_gge_mc __asm__("_$s12NoctraCompat0B20_GeometryGroupEffectV7SwiftUI12ViewModifierAAMc");
 extern const char _compat_gge_meta __asm__("_$s12NoctraCompat0B20_GeometryGroupEffectVN");
-extern const char _compat_dblanim_mc __asm__("_$s12NoctraCompat23_CompatDoubleAnimatableV7SwiftUI10AnimatableAAMc");
-extern const char _compat_dblanim_meta __asm__("_$s12NoctraCompat23_CompatDoubleAnimatableVN");
+extern const char _compat_dblanim_mc __asm__("_$s12NoctraCompat10DblAnimBoxV7SwiftUI10AnimatableAAMc");
+extern const char _compat_dblanim_meta __asm__("_$s12NoctraCompat10DblAnimBoxVN");
 extern const char _compat_cgfloat_anim_mc __asm__("_$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc");
 
 extern void *g_cgfloat_animatable_wt[16];
