@@ -70,6 +70,13 @@ public enum CompatTips {
             first
         }
 
+        public static func buildPartialBlock<A: CompatTipOption, B: CompatTipOption>(
+            accumulated: A,
+            next: B
+        ) -> some CompatTipOption {
+            _CompatEmptyTipOption()
+        }
+
         public static func buildFinalResult<T: CompatTipOption>(_ component: T) -> [any CompatTipOption] {
             [component]
         }
