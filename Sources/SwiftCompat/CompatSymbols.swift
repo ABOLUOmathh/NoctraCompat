@@ -9,7 +9,7 @@ import Foundation
 // ============================================================================
 
 public protocol CompatSymbolEffect {}
-public protocol CompatContentTransitionSymbolEffect: CompatSymbolEffect {}
+public protocol CompatContentTransitionSymbolEffect {}
 
 public struct CompatReplaceSymbolEffect: CompatContentTransitionSymbolEffect, CompatSymbolEffect {
     public init() {}

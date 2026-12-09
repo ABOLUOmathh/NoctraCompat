@@ -162,7 +162,7 @@ public struct CompatOffsetTransition: CompatTransition {
 }
 
 extension AnyTransition {
-    public init<T: CompatTransition>(_c_transition transition: T) {
+    public init<T: CompatTransition>(_ transition: T) {
         self = transition._c_toAnyTransition()
     }
 }
@@ -492,10 +492,10 @@ public struct CompatKeyframeTrack<Root, Value: Animatable, Content: CompatKeyfra
     ) {
         self.content = content()
     }
-}
 
-extension CompatKeyframeTrack where Root == Value {
-    public init(@CompatKeyframeTrackContentBuilder<Value> content: () -> Content) {
+    public init(
+        @CompatKeyframeTrackContentBuilder<Value> content: () -> Content
+    ) where Root == Value {
         self.content = content()
     }
 }

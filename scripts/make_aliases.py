@@ -131,6 +131,8 @@ def canonical_loose(s: str) -> str:
     s = s.replace("(extension in Network):", "")
     s = s.replace("(extension in Foundation):", "")
     s = s.replace("(extension in CoreTransferable):", "")
+    # 忽略协议遵循描述符/见证表末尾的 " in <Module>" 归属模块名
+    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation)$", "", s)
     s = s.replace("CoreFoundation.CGFloat", "CoreGraphics.CGFloat")
     s = s.replace("CoreFoundation.CGPoint", "CoreGraphics.CGPoint")
     s = s.replace("CoreFoundation.CGSize", "CoreGraphics.CGSize")

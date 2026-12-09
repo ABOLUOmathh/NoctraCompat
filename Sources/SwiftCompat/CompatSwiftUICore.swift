@@ -110,14 +110,10 @@ public struct CompatBindable<Value> {
     public var projectedValue: CompatBindable<Value> {
         self
     }
-
-    public init(wrappedValue: Value) {
-        self.wrappedValue = wrappedValue
-    }
 }
 
 extension CompatBindable where Value: AnyObject, Value: CompatObservable {
-    public init(_c_observableWrappedValue wrappedValue: Value) {
+    public init(wrappedValue: Value) {
         self.wrappedValue = wrappedValue
     }
 }
@@ -360,6 +356,10 @@ public struct Compat_GeometryGroupEffect: ViewModifier {
     public func body(content: Content) -> some View {
         content
     }
+}
+
+public func _c_forceGeometryGroupEffectWP() -> any ViewModifier {
+    Compat_GeometryGroupEffect()
 }
 
 // ----------------------------------------------------------------------------
