@@ -435,36 +435,19 @@ public protocol CompatKeyframes<Value> {
 }
 
 public struct CompatLinearKeyframe<Value: Animatable>: CompatKeyframeTrackContent {
-    public let to: Value
-    public let duration: TimeInterval
-    public init(_ to: Value, duration: TimeInterval, timingCurve: CompatUnitCurve = .linear) {
-        self.to = to
-        self.duration = duration
-    }
+    public init(_ to: Value, duration: TimeInterval, timingCurve: CompatUnitCurve = .linear) {}
 }
 
 public struct CompatCubicKeyframe<Value: Animatable>: CompatKeyframeTrackContent {
-    public let to: Value
-    public let duration: TimeInterval
-    public init(_ to: Value, duration: TimeInterval, startVelocity: Value? = nil, endVelocity: Value? = nil) {
-        self.to = to
-        self.duration = duration
-    }
+    public init(_ to: Value, duration: TimeInterval, startVelocity: Value? = nil, endVelocity: Value? = nil) {}
 }
 
 public struct CompatSpringKeyframe<Value: Animatable>: CompatKeyframeTrackContent {
-    public let to: Value
-    public let duration: TimeInterval?
-    public init(_ to: Value, duration: TimeInterval? = nil, spring: CompatSpring = CompatSpring(), startVelocity: Value? = nil) {
-        self.to = to
-        self.duration = duration
-    }
+    public init(_ to: Value, duration: TimeInterval? = nil, spring: CompatSpring = CompatSpring(), startVelocity: Value? = nil) {}
 }
 
-public struct CompatCombinedTrackContent<A: CompatKeyframeTrackContent, B: CompatKeyframeTrackContent>: CompatKeyframeTrackContent where A.Value == B.Value {
-    public typealias Value = A.Value
-    public let first: A
-    public let second: B
+public struct CompatEmptyTrackContent<Value: Animatable>: CompatKeyframeTrackContent {
+    public init() {}
 }
 
 @resultBuilder
@@ -479,31 +462,27 @@ public struct CompatKeyframeTrackContentBuilder<Value: Animatable> {
         accumulated: A,
         next: B
     ) -> some CompatKeyframeTrackContent<Value> where A.Value == Value, B.Value == Value {
-        CompatCombinedTrackContent(first: accumulated, second: next)
+        CompatEmptyTrackContent<Value>()
     }
 }
 
 public struct CompatKeyframeTrack<Root, Value: Animatable, Content: CompatKeyframeTrackContent>: CompatKeyframes where Content.Value == Value {
-    public let content: Content
-
     public init(
         _ keyPath: WritableKeyPath<Root, Value>,
         @CompatKeyframeTrackContentBuilder<Value> content: () -> Content
     ) {
-        self.content = content()
+        _ = content()
     }
 
     public init(
         @CompatKeyframeTrackContentBuilder<Value> content: () -> Content
     ) where Root == Value {
-        self.content = content()
+        _ = content()
     }
 }
 
-public struct CompatCombinedKeyframes<A: CompatKeyframes, B: CompatKeyframes>: CompatKeyframes where A.Value == B.Value {
-    public typealias Value = A.Value
-    public let first: A
-    public let second: B
+public struct CompatEmptyKeyframes<Value>: CompatKeyframes {
+    public init() {}
 }
 
 @resultBuilder
@@ -521,7 +500,7 @@ public struct CompatKeyframesBuilder<Value> {
         accumulated: A,
         next: B
     ) -> some CompatKeyframes<Value> where A.Value == Value, B.Value == Value {
-        CompatCombinedKeyframes(first: accumulated, second: next)
+        CompatEmptyKeyframes<Value>()
     }
 }
 

@@ -78,6 +78,11 @@ static void compat_init(void) {
 extern const void *swift_getWitnessTable(const void *conformance, const void *type, const void *const *instantiationArgs);
 extern const char _compat_gge_mc __asm__("_$s12NoctraCompat0B20_GeometryGroupEffectV7SwiftUI12ViewModifierAAMc");
 extern const char _compat_gge_meta __asm__("_$s12NoctraCompat0B20_GeometryGroupEffectVN");
+extern const char _compat_dblanim_mc __asm__("_$s12NoctraCompat23_CompatDoubleAnimatableV7SwiftUI10AnimatableAAMc");
+extern const char _compat_dblanim_meta __asm__("_$s12NoctraCompat23_CompatDoubleAnimatableVN");
+extern const char _compat_cgfloat_anim_mc __asm__("_$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc");
+
+extern void *g_cgfloat_animatable_wt[16];
 
 // 容器泛型元数据（在 dylib 构造时通过 iOS 16 libswiftCore 的 Ma 访问器初始化）
 // 注意: _$syXlN 是 FullMetadata，真正的 Metadata 指针在 _$syXlN + 8！
@@ -154,6 +159,11 @@ static void compat_init_swift_metadata(void) {
     const void *wt = swift_getWitnessTable(&_compat_gge_mc, &_compat_gge_meta, NULL);
     if (wt) {
         memcpy(_compat_gge_wp_storage, wt, sizeof(_compat_gge_wp_storage));
+    }
+    const void *awt = swift_getWitnessTable(&_compat_dblanim_mc, &_compat_dblanim_meta, NULL);
+    if (awt) {
+        memcpy(g_cgfloat_animatable_wt, awt, sizeof(g_cgfloat_animatable_wt));
+        g_cgfloat_animatable_wt[0] = (void *)&_compat_cgfloat_anim_mc;
     }
 }
 

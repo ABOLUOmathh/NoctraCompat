@@ -357,6 +357,17 @@ public struct Compat_GeometryGroupEffect: ViewModifier {
     }
 }
 
+/// 辅助类型：与 64 位 CGFloat 内存布局完全一致（8 字节 Double），用于为 CGFloat : SwiftUI.Animatable 提供真实 Witness Table
+@frozen
+public struct _CompatDoubleAnimatable: Animatable {
+    public var value: Double
+    public init(_ value: Double = 0) { self.value = value }
+    public var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+}
+
 public func _c_forceGeometryGroupEffectWP() -> any ViewModifier {
     Compat_GeometryGroupEffect()
 }

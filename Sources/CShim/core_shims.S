@@ -176,3 +176,27 @@ _$s7SwiftUI5ShapeP23layoutDirectionBehaviorAA06LayouteF0OvgTq:
 _$s7SwiftUI6LayoutP05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueVyxG_AA01_E6InputsVAA01_e4ListI0VAA01_J0V_ANtXEtFZTq:
     .long 0x00000010
     .long 0
+
+// ============================================================================
+// 6. CoreGraphics.CGFloat : SwiftUI.Animatable 真实协议遵循描述符
+//    全部置于 __DATA,__data 同段内，确保所有 32 位 PC 相对偏移 100% 合法无跨段重定位风险
+// ============================================================================
+.section __DATA,__data
+.p2align 3
+_compat_animatable_mp_ptr:
+    .quad _$s7SwiftUI10AnimatableMp
+_compat_cgfloat_mn_ptr:
+    .quad _$s12CoreGraphics7CGFloatVMn
+
+.globl _g_cgfloat_animatable_wt
+.p2align 3
+_g_cgfloat_animatable_wt:
+    .space 128, 0
+
+.globl _$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc
+.p2align 2
+_$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc:
+    .long (_compat_animatable_mp_ptr - .) + 1
+    .long (_compat_cgfloat_mn_ptr - .)
+    .long (_g_cgfloat_animatable_wt - .)
+    .long 0x00000008
