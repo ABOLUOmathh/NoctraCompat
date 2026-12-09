@@ -120,7 +120,8 @@ NAME_FIXUPS = [
     ("(extension in NoctraCompat):Swift.String.", "(extension in Foundation):Swift.String."),
     ("(extension in NoctraCompat):Swift.AsyncThrowingStream.", "Swift.AsyncThrowingStream."),
     ("(extension in NoctraCompat):Swift.AsyncStream.", "Swift.AsyncStream."),
-    ("(extension in NoctraCompat):_Concurrency.SerialExecutor.", "(extension in _Concurrency):_Concurrency.SerialExecutor."),
+    ("(extension in NoctraCompat):_Concurrency.SerialExecutor.", "(extension in Swift):Swift.SerialExecutor."),
+    ("(extension in NoctraCompat):Swift.SerialExecutor.", "(extension in Swift):Swift.SerialExecutor."),
     ("(extension in NoctraCompat):_Concurrency.", "(extension in _Concurrency):_Concurrency."),
     (" in NoctraCompat", " in SwiftUI"),
 ]
