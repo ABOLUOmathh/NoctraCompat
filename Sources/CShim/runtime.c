@@ -87,6 +87,7 @@ extern SwiftMetadataResponse _compat_array_ma(size_t req, const void *elem) __as
 extern SwiftMetadataResponse _compat_carray_ma(size_t req, const void *elem) __asm__("_$ss15ContiguousArrayVMa");
 extern SwiftMetadataResponse _compat_arraybuf_ma(size_t req, const void *elem) __asm__("_$ss12_ArrayBufferVMa");
 
+const void *g_anyobject_meta = NULL;
 const void *g_array_anyobject_meta = NULL;
 const void *g_carray_anyobject_meta = NULL;
 const void *g_arraybuf_anyobject_meta = NULL;
@@ -145,6 +146,7 @@ __attribute__((constructor))
 static void compat_init_swift_metadata(void) {
     compat_install_objc_selectors();
     const void *anyobj_meta = (const void *)(_compat_anyobject_fullmeta + 8);
+    g_anyobject_meta = anyobj_meta;
     g_array_anyobject_meta = _compat_array_ma(0, anyobj_meta).metadata;
     g_carray_anyobject_meta = _compat_carray_ma(0, anyobj_meta).metadata;
     g_arraybuf_anyobject_meta = _compat_arraybuf_ma(0, anyobj_meta).metadata;
