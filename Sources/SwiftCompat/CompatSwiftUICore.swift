@@ -103,7 +103,6 @@ extension View {
 // 3. SwiftUI.Bindable (63+ 处调用，配合 CompatObservable 使用)
 // ----------------------------------------------------------------------------
 @dynamicMemberLookup
-@propertyWrapper
 public struct CompatBindable<Value> {
     public var wrappedValue: Value
 
