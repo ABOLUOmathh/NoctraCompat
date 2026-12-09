@@ -470,15 +470,11 @@ public struct CompatKeyframeTrack<Root, Value: Animatable, Content: CompatKeyfra
     public init(
         _ keyPath: WritableKeyPath<Root, Value>,
         @CompatKeyframeTrackContentBuilder<Value> content: () -> Content
-    ) {
-        _ = content()
-    }
+    ) {}
 
     public init(
         @CompatKeyframeTrackContentBuilder<Value> content: () -> Content
-    ) where Root == Value {
-        _ = content()
-    }
+    ) where Root == Value {}
 }
 
 public struct CompatEmptyKeyframes<Value>: CompatKeyframes {
@@ -513,7 +509,6 @@ public struct CompatKeyframeTimeline<Value> {
         @CompatKeyframesBuilder<Value> content: () -> K
     ) where K.Value == Value {
         self.initialValue = initialValue
-        _ = content()
         self.duration = 0.5
     }
 
