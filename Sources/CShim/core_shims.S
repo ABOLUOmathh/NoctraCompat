@@ -387,7 +387,10 @@ TAIL_FWD _swift_isUniquelyReferenced_nonNull_bridgeObject, _swift_isUniquelyRefe
 
 // ============================================================================
 // 10. iOS 16+ ObjC 寄存器保留版 ARC (_objc_retain_xN / _objc_release_xN)
-//     转发至 iOS 15 原生 _objc_retain / _objc_release 并完整保护调用者寄存器
+//     转发至 iOS 15 原生 _objc_retain / _objc_release：
+//     - _objc_retain_xN 必须通过 x0 返回 retain 后的对象指针（xN == 0 时返回 x0 = 0），
+//       并完整保留其余调用者寄存器 (x1..x15, q0..q7)
+//     - _objc_release_xN 返回 void，完整保留 x0..x15, q0..q7, q16..q31
 // ============================================================================
 .p2align 2
 _compat_objc_retain_body:
@@ -414,7 +417,7 @@ _compat_objc_retain_body:
     ldp x6,  x7,  [sp, #64]
     ldp x4,  x5,  [sp, #48]
     ldp x2,  x3,  [sp, #32]
-    ldp x0,  x1,  [sp, #16]
+    ldr x1,  [sp, #24]
     ldp x29, x30, [sp], #272
     ret
 
@@ -475,6 +478,7 @@ _objc_retain_x\n:
     mov x0, x\n
     b _compat_objc_retain_body
 1:
+    mov x0, #0
     ret
 
 .globl _objc_release_x\n
