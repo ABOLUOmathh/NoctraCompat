@@ -17,8 +17,29 @@ extension Text {
         if let color = style as? Color {
             return self.foregroundColor(color)
         }
+        if style is TintShapeStyle {
+            return self.foregroundColor(.accentColor)
+        }
         if style is HierarchicalShapeStyle {
+            let desc = String(describing: style).lowercased()
+            if desc.contains("primary") {
+                return self.foregroundColor(.primary)
+            } else if desc.contains("tertiary") {
+                return self.foregroundColor(.secondary.opacity(0.65))
+            } else if desc.contains("quaternary") {
+                return self.foregroundColor(.secondary.opacity(0.4))
+            }
             return self.foregroundColor(.secondary)
+        }
+        // 兼容包装 Color / Gradient 的复合 ShapeStyle
+        let mirror = Mirror(reflecting: style)
+        for child in mirror.children {
+            if let c = child.value as? Color {
+                return self.foregroundColor(c)
+            }
+            if let g = child.value as? Gradient, let first = g.stops.first?.color {
+                return self.foregroundColor(first)
+            }
         }
         return self
     }

@@ -72,6 +72,28 @@ extension CompatUIMutableTraits {
     }
 }
 
+private final class CompatGlobalTraitCache {
+    static let lock = NSLock()
+    static var values: [ObjectIdentifier: Any] = [:]
+
+    static func set(_ key: ObjectIdentifier, value: Any?) {
+        lock.lock()
+        if let v = value {
+            values[key] = v
+        } else {
+            values.removeValue(forKey: key)
+        }
+        lock.unlock()
+    }
+
+    static func get<T>(_ key: ObjectIdentifier, as type: T.Type) -> T? {
+        lock.lock()
+        let v = values[key] as? T
+        lock.unlock()
+        return v
+    }
+}
+
 public struct CompatUITraitOverrides: CompatUIMutableTraits {
     public var _c_horizontalSizeClassStorage: UIUserInterfaceSizeClass = .unspecified
     public var _c_userInterfaceStyleStorage: UIUserInterfaceStyle = .unspecified
@@ -80,7 +102,9 @@ public struct CompatUITraitOverrides: CompatUIMutableTraits {
     public init() {}
 
     public mutating func remove(_ trait: any CompatUITraitDefinition.Type) {
-        _storage.removeValue(forKey: ObjectIdentifier(trait))
+        let key = ObjectIdentifier(trait)
+        _storage.removeValue(forKey: key)
+        CompatGlobalTraitCache.set(key, value: nil)
         if trait == CompatUITraitHorizontalSizeClass.self {
             _c_horizontalSizeClassStorage = .unspecified
         } else if trait == CompatUITraitUserInterfaceStyle.self {
@@ -109,7 +133,9 @@ public struct CompatUITraitOverrides: CompatUIMutableTraits {
             return Trait.defaultValue
         }
         set {
-            _storage[ObjectIdentifier(trait)] = newValue
+            let key = ObjectIdentifier(trait)
+            _storage[key] = newValue
+            CompatGlobalTraitCache.set(key, value: newValue)
             if trait == CompatUITraitHorizontalSizeClass.self, let v = newValue as? UIUserInterfaceSizeClass {
                 _c_horizontalSizeClassStorage = v
             } else if trait == CompatUITraitUserInterfaceStyle.self, let v = newValue as? UIUserInterfaceStyle {
@@ -135,6 +161,9 @@ extension UITraitCollection {
         }
         if trait == CompatUITraitPreferredContentSizeCategory.self, let v = self.preferredContentSizeCategory as? Trait.Value {
             return v
+        }
+        if let cached = CompatGlobalTraitCache.get(ObjectIdentifier(trait), as: Trait.Value.self) {
+            return cached
         }
         return Trait.defaultValue
     }

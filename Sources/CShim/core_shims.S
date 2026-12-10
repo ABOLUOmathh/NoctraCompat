@@ -179,7 +179,8 @@ _$s7SwiftUI6LayoutP05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueV
 
 // ============================================================================
 // 6. CoreGraphics.CGFloat / Swift.Double : SwiftUI.Animatable 真实协议遵循描述符
-//    全部置于 __DATA,__data 同段内，确保所有 32 位 PC 相对偏移 100% 合法无跨段重定位风险
+//    并正式注册到 __TEXT,__swift5_proto，确保运行时 swift_conformsToProtocol 与
+//    TypeDecoder (swift_getAssociatedTypeWitnessSlowImpl) 100% 查找到这两个遵循！
 // ============================================================================
 .section __DATA,__data
 .p2align 3
@@ -200,8 +201,9 @@ _g_cgfloat_animatable_wt:
 _g_double_animatable_wt:
     .space 128, 0
 
-.globl _$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc
+.section __TEXT,__const
 .p2align 2
+.globl _$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc
 _$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc:
     .long (_compat_animatable_mp_ptr - .) + 1
     .long (_compat_cgfloat_mn_ptr - .)
@@ -209,12 +211,16 @@ _$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc:
     .long 0x00000008
 
 .globl _$sSd7SwiftUI10AnimatableAAMc
-.p2align 2
 _$sSd7SwiftUI10AnimatableAAMc:
     .long (_compat_animatable_mp_ptr - .) + 1
     .long (_compat_double_mn_ptr - .)
     .long (_g_double_animatable_wt - .)
     .long 0x00000008
+
+.section __TEXT,__swift5_proto,regular,no_dead_strip
+.p2align 2
+    .long _$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc - .
+    .long _$sSd7SwiftUI10AnimatableAAMc - .
 
 // ============================================================================
 // 7. _Concurrency Job / ExecutorJob / UnownedJob 1-word 零拷贝转换 (x0 -> x0)

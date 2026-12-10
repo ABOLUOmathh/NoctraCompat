@@ -113,6 +113,9 @@ void *_compat_cuc_wp_storage[16] __asm__("_$s5UIKit33UIContentUnavailableConfigu
 static long compat_ret_long_1(id self, SEL _cmd) { return 1; } // UISceneCaptureStateInactive / UIImageDynamicRangeStandard
 static long compat_ret_long_0(id self, SEL _cmd) { return 0; }
 static signed char compat_ret_no(id self, SEL _cmd) { return 0; }
+static signed char compat_ret_yes(id self, SEL _cmd) { return 1; }
+static double compat_ret_double_0(id self, SEL _cmd) { return 0.0; }
+static void compat_noop_double(id self, SEL _cmd, double v) {}
 static void compat_noop_0(id self, SEL _cmd) {}
 static void compat_noop_1(id self, SEL _cmd, id a) {}
 static void compat_noop_bool(id self, SEL _cmd, signed char b) {}
@@ -164,6 +167,20 @@ static void compat_install_objc_selectors(void) {
     if (layerCls) {
         class_addMethod(layerCls, sel_registerName("preferredDynamicRange"), (IMP)compat_ret_nil, "@@:");
         class_addMethod(layerCls, sel_registerName("setPreferredDynamicRange:"), (IMP)compat_noop_1, "v@:@");
+    }
+    Class klgCls = objc_getClass("UIKeyboardLayoutGuide");
+    if (klgCls) {
+        class_addMethod(klgCls, sel_registerName("usesBottomSafeArea"), (IMP)compat_ret_yes, "c@:");
+        class_addMethod(klgCls, sel_registerName("setUsesBottomSafeArea:"), (IMP)compat_noop_bool, "v@:c");
+        class_addMethod(klgCls, sel_registerName("keyboardDismissPadding"), (IMP)compat_ret_double_0, "d@:");
+        class_addMethod(klgCls, sel_registerName("setKeyboardDismissPadding:"), (IMP)compat_noop_double, "v@:d");
+    }
+    Class svCls = objc_getClass("UIScrollView");
+    if (svCls) {
+        class_addMethod(svCls, sel_registerName("topEdgeEffect"), (IMP)compat_ret_nil, "@@:");
+        class_addMethod(svCls, sel_registerName("bottomEdgeEffect"), (IMP)compat_ret_nil, "@@:");
+        class_addMethod(svCls, sel_registerName("leftEdgeEffect"), (IMP)compat_ret_nil, "@@:");
+        class_addMethod(svCls, sel_registerName("rightEdgeEffect"), (IMP)compat_ret_nil, "@@:");
     }
 }
 
