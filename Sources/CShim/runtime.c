@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <os/log.h>
 #include <objc/runtime.h>
 #include <objc/message.h>
@@ -255,9 +256,26 @@ static void compat_install_objc_selectors(void) {
     }
 }
 
+// iOS 16.0 (20A362) 缺失的 CoreMedia 常量（头文件标 ios(16.0)，实际 16.1 起导出）
+// 编译期初始化为原生字符串值，确保任意时机读取均有效；
+// 运行在 iOS 16.1+ 时在构造函数内自动更新为 CoreMedia 原生指针。
+__attribute__((used, visibility("default")))
+CFStringRef kCMSampleAttachmentKey_HDR10PlusPerFrameData = CFSTR("HDR10PlusPerFrameData");
+
 __attribute__((constructor))
 static void compat_init_swift_metadata(void) {
     compat_install_objc_selectors();
+
+    void *cm_handle = dlopen("/System/Library/Frameworks/CoreMedia.framework/CoreMedia", RTLD_LAZY | RTLD_NOLOAD);
+    if (!cm_handle) {
+        cm_handle = dlopen("/System/Library/Frameworks/CoreMedia.framework/CoreMedia", RTLD_LAZY);
+    }
+    if (cm_handle) {
+        CFStringRef *native_hdr10plus = (CFStringRef *)dlsym(cm_handle, "kCMSampleAttachmentKey_HDR10PlusPerFrameData");
+        if (native_hdr10plus && *native_hdr10plus) {
+            kCMSampleAttachmentKey_HDR10PlusPerFrameData = *native_hdr10plus;
+        }
+    }
     const void *anyobj_meta = (const void *)(_compat_anyobject_fullmeta + 8);
     g_anyobject_meta = anyobj_meta;
     g_array_anyobject_meta = _compat_array_ma(0, anyobj_meta).metadata;

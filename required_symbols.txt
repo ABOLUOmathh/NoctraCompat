@@ -537,3 +537,5 @@ _swift_retain_x4
 _swift_retain_x5
 _swift_retain_x8
 _swift_retain_x9
+_$s7SwiftUI4TextV10fontDesignyAcA4FontV0E0OSgF
+_kCMSampleAttachmentKey_HDR10PlusPerFrameData

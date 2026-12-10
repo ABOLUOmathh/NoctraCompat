@@ -43,6 +43,13 @@ extension Text {
         }
         return self
     }
+
+    // iOS 16.1 新增 API（iOS 16.0 / 16.0.2 / 16.0.3 缺失）
+    // 目标: _$s7SwiftUI4TextV10fontDesignyAcA4FontV0E0OSgF
+    // 注意：严禁在此直接调用 self.fontDesign(design)，否则会与 -alias_list 同名导出冲突或导致递归！
+    public func _c_fontDesign(_ design: Font.Design?) -> Text {
+        return self
+    }
 }
 
 // ----------------------------------------------------------------------------
