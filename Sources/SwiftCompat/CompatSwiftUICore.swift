@@ -468,26 +468,92 @@ extension UIHostingController {
 
 // ----------------------------------------------------------------------------
 // 14. LazyState / _IndefiniteSymbolEffectModifier / Path.subtracting / 新 View 修饰符
+//     已在 Rex 反汇编中验证 LazyState<Value> 精确 2 字段布局：
+//       Field 0 ([meta+24] = 0)  : _value: Storage
+//       Field 1 ([meta+28])      : _location: AnyObject? (与 SwiftUI.State<Storage> 逐字节同构)
 // ----------------------------------------------------------------------------
 public struct CompatLazyState<Value>: DynamicProperty {
     public enum Storage {
-        case thunk(() -> Value)
         case value(Value)
+        case thunk(() -> Value)
     }
 
-    @State private var _value: Value
+    public var _value: Storage
+    public var _location: AnyObject?
 
     public init(wrappedValue thunk: @autoclosure () -> Value) {
-        self.__value = State(initialValue: thunk())
+        self._value = .value(thunk())
+        self._location = nil
+    }
+
+    public static func _makeProperty<V>(
+        in buffer: inout _DynamicPropertyBuffer,
+        container: _GraphValue<V>,
+        fieldOffset: Int,
+        inputs: inout _GraphInputs
+    ) {
+        State<Storage>._makeProperty(
+            in: &buffer,
+            container: container,
+            fieldOffset: fieldOffset,
+            inputs: &inputs
+        )
+    }
+
+    private func _extractValue(from storage: Storage) -> Value {
+        switch storage {
+        case .value(let v):
+            return v
+        case .thunk(let fn):
+            return fn()
+        }
     }
 
     public var wrappedValue: Value {
-        get { _value }
-        nonmutating set { _value = newValue }
+        get {
+            if _location != nil && MemoryLayout<Self>.size == MemoryLayout<State<Storage>>.size {
+                let st = unsafeBitCast(self, to: State<Storage>.self)
+                switch st.wrappedValue {
+                case .value(let v):
+                    return v
+                case .thunk(let fn):
+                    let v = fn()
+                    st.wrappedValue = .value(v)
+                    return v
+                }
+            }
+            return _extractValue(from: _value)
+        }
+        nonmutating set {
+            if _location != nil && MemoryLayout<Self>.size == MemoryLayout<State<Storage>>.size {
+                let st = unsafeBitCast(self, to: State<Storage>.self)
+                st.wrappedValue = .value(newValue)
+            }
+        }
     }
 
     public var projectedValue: Binding<Value> {
-        $_value
+        if _location != nil && MemoryLayout<Self>.size == MemoryLayout<State<Storage>>.size {
+            let st = unsafeBitCast(self, to: State<Storage>.self)
+            let storageBinding = st.projectedValue
+            return Binding<Value>(
+                get: {
+                    switch storageBinding.wrappedValue {
+                    case .value(let v):
+                        return v
+                    case .thunk(let fn):
+                        let v = fn()
+                        storageBinding.wrappedValue = .value(v)
+                        return v
+                    }
+                },
+                set: { newValue in
+                    storageBinding.wrappedValue = .value(newValue)
+                }
+            )
+        }
+        let fallback = _extractValue(from: _value)
+        return Binding<Value>(get: { fallback }, set: { _ in })
     }
 }
 
