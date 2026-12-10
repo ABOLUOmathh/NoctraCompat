@@ -274,19 +274,21 @@ extension UIView {
         initialSpringVelocity: CGFloat = 0.0,
         delay: TimeInterval = 0.0,
         options: UIView.AnimationOptions = [],
-        animations: @escaping () -> Void,
+        animations: () -> Void,
         completion: ((Bool) -> Void)? = nil
     ) {
         let damping = max(0.05, min(1.0, 1.0 - bounce))
-        UIView.animate(
-            withDuration: springDuration,
-            delay: delay,
-            usingSpringWithDamping: damping,
-            initialSpringVelocity: initialSpringVelocity,
-            options: options,
-            animations: animations,
-            completion: completion
-        )
+        withoutActuallyEscaping(animations) { escapingAnimations in
+            UIView.animate(
+                withDuration: springDuration,
+                delay: delay,
+                usingSpringWithDamping: damping,
+                initialSpringVelocity: initialSpringVelocity,
+                options: options,
+                animations: escapingAnimations,
+                completion: completion
+            )
+        }
     }
 }
 
