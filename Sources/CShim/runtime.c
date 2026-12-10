@@ -129,6 +129,53 @@ static id compat_tc_with_dynamic_range(id self, SEL _cmd, long range) {
     return objc_autorelease(obj);
 }
 
+struct compat_block_literal {
+    void *isa;
+    int flags;
+    int reserved;
+    void (*invoke)(void *, ...);
+    void *descriptor;
+};
+
+typedef struct {
+    int64_t value;
+    int32_t timescale;
+    uint32_t flags;
+    int64_t epoch;
+} compat_cmtime_t;
+
+static id compat_ret_self(id self, SEL _cmd) { return self; }
+static void *compat_ret_null_ptr(id self, SEL _cmd) { return NULL; }
+static void compat_noop_cmtime(id self, SEL _cmd, compat_cmtime_t t) { (void)t; }
+
+static void compat_sbdl_flush_with_removal(id self, SEL _cmd, signed char removeImage, void *completionHandler) {
+    if (removeImage) {
+        ((void (*)(id, SEL))objc_msgSend)(self, sel_registerName("flushAndRemoveImage"));
+    } else {
+        ((void (*)(id, SEL))objc_msgSend)(self, sel_registerName("flush"));
+    }
+    if (completionHandler) {
+        struct compat_block_literal *blk = (struct compat_block_literal *)completionHandler;
+        if (blk->invoke) {
+            ((void (*)(void *))blk->invoke)(completionHandler);
+        }
+    }
+}
+
+static void compat_sbdl_load_perf_metrics(id self, SEL _cmd, void *completionHandler) {
+    if (completionHandler) {
+        struct compat_block_literal *blk = (struct compat_block_literal *)completionHandler;
+        if (blk->invoke) {
+            ((void (*)(void *, id))blk->invoke)(completionHandler, nil);
+        }
+    }
+}
+
+static id compat_edr_hlg_ambient(id self, SEL _cmd, id ambientData) {
+    (void)ambientData;
+    return ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("HLGMetadata"));
+}
+
 static void compat_install_objc_selectors(void) {
     Class tcCls = objc_getClass("UITraitCollection");
     if (tcCls) {
@@ -182,6 +229,29 @@ static void compat_install_objc_selectors(void) {
         class_addMethod(svCls, sel_registerName("bottomEdgeEffect"), (IMP)compat_ret_nil, "@@:");
         class_addMethod(svCls, sel_registerName("leftEdgeEffect"), (IMP)compat_ret_nil, "@@:");
         class_addMethod(svCls, sel_registerName("rightEdgeEffect"), (IMP)compat_ret_nil, "@@:");
+    }
+    Class sbdlCls = objc_getClass("AVSampleBufferDisplayLayer");
+    if (!sbdlCls) {
+        dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+        sbdlCls = objc_getClass("AVSampleBufferDisplayLayer");
+    }
+    if (sbdlCls) {
+        class_addMethod(sbdlCls, sel_registerName("sampleBufferRenderer"), (IMP)compat_ret_self, "@@:");
+        class_addMethod(sbdlCls, sel_registerName("copyDisplayedPixelBuffer"), (IMP)compat_ret_null_ptr, "^v@:");
+        class_addMethod(sbdlCls, sel_registerName("flushWithRemovalOfDisplayedImage:completionHandler:"), (IMP)compat_sbdl_flush_with_removal, "v@:c@?");
+        class_addMethod(sbdlCls, sel_registerName("expectMinimumUpcomingSampleBufferPresentationTime:"), (IMP)compat_noop_cmtime, "v@:{?=qiIq}");
+        class_addMethod(sbdlCls, sel_registerName("resetUpcomingSampleBufferPresentationTimeExpectations"), (IMP)compat_noop_0, "v@:");
+        class_addMethod(sbdlCls, sel_registerName("loadVideoPerformanceMetricsWithCompletionHandler:"), (IMP)compat_sbdl_load_perf_metrics, "v@:@?");
+        class_addMethod(sbdlCls, sel_registerName("isReadyForDisplay"), (IMP)compat_ret_yes, "c@:");
+    }
+    Class sbarCls = objc_getClass("AVSampleBufferAudioRenderer");
+    if (sbarCls) {
+        class_addMethod(sbarCls, sel_registerName("expectMinimumUpcomingSampleBufferPresentationTime:"), (IMP)compat_noop_cmtime, "v@:{?=qiIq}");
+        class_addMethod(sbarCls, sel_registerName("resetUpcomingSampleBufferPresentationTimeExpectations"), (IMP)compat_noop_0, "v@:");
+    }
+    Class edrCls = objc_getClass("CAEDRMetadata");
+    if (edrCls) {
+        class_addMethod(object_getClass((id)edrCls), sel_registerName("HLGMetadataWithAmbientViewingEnvironment:"), (IMP)compat_edr_hlg_ambient, "@@:@");
     }
 }
 
