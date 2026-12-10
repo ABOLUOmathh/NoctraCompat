@@ -657,3 +657,17 @@ extension View {
         self
     }
 }
+
+public struct CompatOptionalToolbarContent<Wrapped> {}
+extension CompatOptionalToolbarContent: ToolbarContent where Wrapped: ToolbarContent {
+    public var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .automatic) { EmptyView() }
+    }
+}
+
+public struct CompatConditionalToolbarContent<First, Second> {}
+extension CompatConditionalToolbarContent: ToolbarContent where First: ToolbarContent, Second: ToolbarContent {
+    public var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .automatic) { EmptyView() }
+    }
+}

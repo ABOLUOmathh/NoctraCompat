@@ -66,10 +66,11 @@ public protocol CompatInstantProtocol: Comparable, Sendable {
     func duration(to other: Self) -> Duration
 }
 
-public protocol CompatClock: Sendable {
-    associatedtype Instant: CompatInstantProtocol
+public protocol CompatClock<Duration>: Sendable {
+    associatedtype Duration
+    associatedtype Instant: CompatInstantProtocol where Instant.Duration == Self.Duration
     var now: Instant { get }
-    func sleep(until deadline: Instant, tolerance: Instant.Duration?) async throws
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws
 }
 
 extension CompatClock where Self == CompatContinuousClock {
@@ -77,6 +78,7 @@ extension CompatClock where Self == CompatContinuousClock {
 }
 
 public struct CompatContinuousClock: CompatClock {
+    public typealias Duration = CompatDuration
     public struct Instant: Codable, Sendable, Equatable, Comparable, CompatInstantProtocol {
         public typealias Duration = CompatDuration
         public var nanoseconds: UInt64
@@ -102,6 +104,14 @@ public struct CompatContinuousClock: CompatClock {
         public static func < (lhs: Instant, rhs: Instant) -> Bool {
             lhs.nanoseconds < rhs.nanoseconds
         }
+
+        public static func == (lhs: Instant, rhs: Instant) -> Bool {
+            lhs.nanoseconds == rhs.nanoseconds
+        }
+    }
+
+    public static func _c_forceInstantConformances(_ a: Instant, _ b: Instant) -> Bool {
+        a == b && a < b
     }
 
     public init() {}
@@ -119,7 +129,7 @@ public struct CompatContinuousClock: CompatClock {
 extension Task where Success == Never, Failure == Never {
     public static func _c_sleep<C: CompatClock>(
         until deadline: C.Instant,
-        tolerance: C.Instant.Duration? = nil,
+        tolerance: C.Duration? = nil,
         clock: C
     ) async throws {
         try await clock.sleep(until: deadline, tolerance: tolerance)
@@ -280,6 +290,17 @@ public struct CompatRegex<Output>: CompatRegexComponent {
     }
 
     public var regex: CompatRegex<Output> { self }
+
+    public func wholeMatch(in substring: Substring) throws -> Match? {
+        guard let r = nsRegex else { return nil }
+        let base = substring.base
+        let full = NSRange(substring.startIndex..<substring.endIndex, in: base)
+        guard let m = r.firstMatch(in: base, options: .anchored, range: full), m.range == full else {
+            return nil
+        }
+        guard let swiftRange = Range(m.range, in: base) else { return nil }
+        return Match(range: swiftRange)
+    }
 
     public func wholeMatch(in string: String) throws -> Match? {
         guard let r = nsRegex else { return nil }

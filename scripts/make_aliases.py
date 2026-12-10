@@ -10,6 +10,7 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatUISheetPresentationControllerDetentResolutionContext", "__C.UISheetPresentationControllerDetentResolutionContext"),
     ("NoctraCompat.CompatUITraitPreferredContentSizeCategory", "UIKit.UITraitPreferredContentSizeCategory"),
     ("NoctraCompat.CompatUIPopoverPresentationControllerSourceItem", "__C.UIPopoverPresentationControllerSourceItem"),
     ("NoctraCompat.CompatMusicCatalogTopLevelResourceRequesting", "MusicKit.MusicCatalogTopLevelResourceRequesting"),
@@ -91,7 +92,7 @@ TYPE_MAP = [
     ("NoctraCompat.CompatStrokeShapeView", "SwiftUI.StrokeShapeView"),
     ("NoctraCompat.CompatScaleTransition", "SwiftUI.ScaleTransition"),
     ("NoctraCompat.CompatUIMutableTraits", "UIKit.UIMutableTraits"),
-    ("NoctraCompat.CompatContinuousClock", "_Concurrency.ContinuousClock"),
+    ("NoctraCompat.CompatContinuousClock", "Swift.ContinuousClock"),
     ("NoctraCompat.CompatInstantProtocol", "Swift.InstantProtocol"),
     ("NoctraCompat.CompatNavigationStack", "SwiftUI.NavigationStack"),
     ("NoctraCompat.CompatButtonMenuStyle", "SwiftUI.ButtonMenuStyle"),
@@ -151,9 +152,20 @@ TYPE_MAP = [
     ("NoctraCompat.CompatLayout", "SwiftUI.Layout"),
     ("NoctraCompat.CompatRegion", "Foundation.Locale.Region"),
     ("NoctraCompat.CompatScript", "Foundation.Locale.Script"),
+    ("NoctraCompat.CompatInitializableFromCGImage", "Accelerate.InitializableFromCGImage"),
+    ("NoctraCompat.CompatSinglePlanePixelFormat", "Accelerate.SinglePlanePixelFormat"),
+    ("NoctraCompat.CompatStaticPixelFormat", "Accelerate.StaticPixelFormat"),
+    ("NoctraCompat.CompatPixelFormat", "Accelerate.PixelFormat"),
     ("NoctraCompat.CompatVImage", "Accelerate.vImage"),
-    ("NoctraCompat.CompatClock", "_Concurrency.Clock"),
+    ("NoctraCompat.CompatClock", "Swift.Clock"),
     ("NoctraCompat.CompatRegex", "_StringProcessing.Regex"),
+    ("Foundation.URL.CompatDirectoryHint", "Foundation.URL.DirectoryHint"),
+    ("Foundation.Locale.CompatIdentifierType", "Foundation.Locale.IdentifierType"),
+    ("Foundation.Locale.CompatLanguageCode", "Foundation.Locale.LanguageCode"),
+    ("Foundation.Locale.CompatComponents", "Foundation.Locale.Components"),
+    ("Foundation.Locale.CompatLanguage", "Foundation.Locale.Language"),
+    ("Foundation.Locale.CompatRegion", "Foundation.Locale.Region"),
+    ("Foundation.Locale.CompatScript", "Foundation.Locale.Script"),
     ("NoctraCompat.CompatTips", "TipKit.Tips"),
     ("NoctraCompat.CompatTip", "TipKit.Tip"),
 ]
@@ -232,6 +244,8 @@ def normalize_demangled(s: str) -> str:
     s = re.sub(r"\(extension in NoctraCompat\):([A-Za-z0-9_]+)\.", r"(extension in \1):\1.", s)
     # 某些 conformance 描述符里出现 "NoctraCompat." 剩余前缀
     s = s.replace("NoctraCompat.", "SwiftUI.")
+    # 消除 MusicCatalogResourceRequest 泛型约束扩展在 demangler 中的括号位置差异
+    s = re.sub(r"MusicKit\.MusicCatalogResourceRequest<([^>]+)>\.init\(\)", r"MusicKit.MusicCatalogResourceRequest.init<\1>()", s)
     # 消除多余空格
     s = re.sub(r"\s+", " ", s).strip()
     return s
@@ -292,7 +306,7 @@ def generate_fallback_asm(missing_syms, out_path: Path):
         if sym.endswith(("Mn", "Mp", "Mc", "WP", "QOMQ", "Tq", "N")):
             continue
         # 对于协议默认实现函数（如 _layoutOptions / layoutDirectionBehavior / _makeLayoutView），直接安全返回 0
-        if any(k in sym for k in ("_layoutOptions", "layoutDirectionBehavior", "_makeLayoutView", "_makeC4View")):
+        if any(k in sym for k in ("_layoutOptions", "layoutDirectionBehavior", "_makeLayoutView", "_makeC4View", "_makeC0")):
             lines += [
                 f".globl {sym}",
                 ".p2align 2",
@@ -360,6 +374,11 @@ def main():
     matched_loose = []
     unmatched = []
 
+    EXPLICIT_MC_MAP = {
+        "_$sxSg7SwiftUI14ToolbarContentA2bCRzlMc": "CompatOptionalToolbarContent",
+        "_$s7SwiftUI19_ConditionalContentVyxq_GAA07ToolbarD0A2aERzAaER_rlMc": "CompatConditionalToolbarContent",
+    }
+
     for tgt in need_swift:
         tdem = dem_req[tgt]
         tnorm = normalize_demangled(tdem)
@@ -372,6 +391,15 @@ def main():
         elif tloose in loose_index:
             src = loose_index[tloose][0]
             matched_loose.append((tgt, src, tdem))
+        elif tgt in EXPLICIT_MC_MAP:
+            cls_name = EXPLICIT_MC_MAP[tgt]
+            for ssym, sdem in dem_swift.items():
+                if ssym.endswith("Mc") and cls_name in sdem and ": SwiftUI.ToolbarContent" in sdem:
+                    src = ssym
+                    matched_loose.append((tgt, src, tdem))
+                    break
+            if not src:
+                unmatched.append((tgt, tdem, tloose))
         else:
             unmatched.append((tgt, tdem, tloose))
 
