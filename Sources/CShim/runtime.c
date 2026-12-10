@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#include <dispatch/dispatch.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <os/log.h>
 #include <objc/runtime.h>
@@ -117,7 +118,11 @@ static long compat_ret_long_0(id self, SEL _cmd) { return 0; }
 static signed char compat_ret_no(id self, SEL _cmd) { return 0; }
 static signed char compat_ret_yes(id self, SEL _cmd) { return 1; }
 static double compat_ret_double_0(id self, SEL _cmd) { return 0.0; }
+static double compat_ret_double_1(id self, SEL _cmd) { return 1.0; }
+static float compat_ret_float_1(id self, SEL _cmd) { return 1.0f; }
+static id compat_ret_tonemap_auto(id self, SEL _cmd) { return (id)CFSTR("automatic"); }
 static void compat_noop_double(id self, SEL _cmd, double v) {}
+static void compat_noop_float(id self, SEL _cmd, float v) {}
 static void compat_noop_0(id self, SEL _cmd) {}
 static void compat_noop_1(id self, SEL _cmd, id a) {}
 static void compat_noop_bool(id self, SEL _cmd, signed char b) {}
@@ -179,6 +184,44 @@ static id compat_edr_hlg_ambient(id self, SEL _cmd, id ambientData) {
 
 static void compat_vc_set_needs_orient(id self, SEL _cmd) {
     ((void (*)(id, SEL))objc_msgSend)((id)objc_getClass("UIViewController"), sel_registerName("attemptRotationToDeviceOrientation"));
+}
+
+static id compat_nclg_horiz_repeating(id self, SEL _cmd, id layoutSize, id subitem, long count) {
+    return ((id (*)(id, SEL, id, id, long))objc_msgSend)(
+        self, sel_registerName("horizontalGroupWithLayoutSize:subitem:count:"), layoutSize, subitem, count);
+}
+
+static id compat_nclg_vert_repeating(id self, SEL _cmd, id layoutSize, id subitem, long count) {
+    return ((id (*)(id, SEL, id, id, long))objc_msgSend)(
+        self, sel_registerName("verticalGroupWithLayoutSize:subitem:count:"), layoutSize, subitem, count);
+}
+
+static void compat_apply_badge_main(void *ctx) {
+    long count = (long)(intptr_t)ctx;
+    Class appCls = objc_getClass("UIApplication");
+    if (!appCls) return;
+    id app = ((id (*)(id, SEL))objc_msgSend)((id)appCls, sel_registerName("sharedApplication"));
+    if (app) {
+        ((void (*)(id, SEL, long))objc_msgSend)(app, sel_registerName("setApplicationIconBadgeNumber:"), count);
+    }
+}
+
+static void compat_un_set_badge_count(id self, SEL _cmd, long count, void *completionHandler) {
+    (void)self;
+    (void)_cmd;
+    Class thCls = objc_getClass("NSThread");
+    signed char isMain = thCls ? ((signed char (*)(id, SEL))objc_msgSend)((id)thCls, sel_registerName("isMainThread")) : 0;
+    if (isMain) {
+        compat_apply_badge_main((void *)(intptr_t)count);
+    } else {
+        dispatch_async_f(dispatch_get_main_queue(), (void *)(intptr_t)count, compat_apply_badge_main);
+    }
+    if (completionHandler) {
+        struct compat_block_literal *blk = (struct compat_block_literal *)completionHandler;
+        if (blk->invoke) {
+            ((void (*)(void *, id))blk->invoke)(completionHandler, nil);
+        }
+    }
 }
 
 static void compat_ws_request_geom_update(id self, SEL _cmd, id prefs, void *errorHandler) {
@@ -299,6 +342,78 @@ static void compat_install_objc_selectors(void) {
     Class btnCls = objc_getClass("UIButton");
     if (btnCls) {
         class_addMethod(btnCls, sel_registerName("setPreferredBehavioralStyle:"), (IMP)compat_noop_long, "v@:q");
+        class_addMethod(btnCls, sel_registerName("preferredMenuElementOrder"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(btnCls, sel_registerName("setPreferredMenuElementOrder:"), (IMP)compat_noop_long, "v@:q");
+    }
+    Class bbiCls = objc_getClass("UIBarButtonItem");
+    if (bbiCls) {
+        class_addMethod(bbiCls, sel_registerName("preferredMenuElementOrder"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(bbiCls, sel_registerName("setPreferredMenuElementOrder:"), (IMP)compat_noop_long, "v@:q");
+    }
+    Class cmcCls = objc_getClass("UIContextMenuConfiguration");
+    if (cmcCls) {
+        class_addMethod(cmcCls, sel_registerName("preferredMenuElementOrder"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(cmcCls, sel_registerName("setPreferredMenuElementOrder:"), (IMP)compat_noop_long, "v@:q");
+    }
+    Class nbCls = objc_getClass("UINavigationBar");
+    if (nbCls) {
+        class_addMethod(nbCls, sel_registerName("preferredBehavioralStyle"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(nbCls, sel_registerName("setPreferredBehavioralStyle:"), (IMP)compat_noop_long, "v@:q");
+    }
+    Class nclgCls = objc_getClass("NSCollectionLayoutGroup");
+    if (nclgCls) {
+        Class nclgMeta = object_getClass((id)nclgCls);
+        class_addMethod(nclgMeta, sel_registerName("horizontalGroupWithLayoutSize:repeatingSubitem:count:"), (IMP)compat_nclg_horiz_repeating, "@@:@@q");
+        class_addMethod(nclgMeta, sel_registerName("verticalGroupWithLayoutSize:repeatingSubitem:count:"), (IMP)compat_nclg_vert_repeating, "@@:@@q");
+    }
+    Class cvCls = objc_getClass("UICollectionView");
+    if (cvCls) {
+        class_addMethod(cvCls, sel_registerName("selfSizingInvalidation"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(cvCls, sel_registerName("setSelfSizingInvalidation:"), (IMP)compat_noop_long, "v@:q");
+    }
+    Class tvCls = objc_getClass("UITableView");
+    if (tvCls) {
+        class_addMethod(tvCls, sel_registerName("selfSizingInvalidation"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(tvCls, sel_registerName("setSelfSizingInvalidation:"), (IMP)compat_noop_long, "v@:q");
+    }
+    Class sheetCls = objc_getClass("UISheetPresentationController");
+    if (sheetCls) {
+        class_addMethod(sheetCls, sel_registerName("invalidateDetents"), (IMP)compat_noop_0, "v@:");
+    }
+    Class scrCls = objc_getClass("UIScreen");
+    if (scrCls) {
+        class_addMethod(scrCls, sel_registerName("currentEDRHeadroom"), (IMP)compat_ret_double_1, "d@:");
+        class_addMethod(scrCls, sel_registerName("potentialEDRHeadroom"), (IMP)compat_ret_double_1, "d@:");
+    }
+    if (layerCls) {
+        class_addMethod(layerCls, sel_registerName("toneMapMode"), (IMP)compat_ret_tonemap_auto, "@@:");
+        class_addMethod(layerCls, sel_registerName("setToneMapMode:"), (IMP)compat_noop_1, "v@:@");
+        class_addMethod(layerCls, sel_registerName("contentsHeadroom"), (IMP)compat_ret_double_1, "d@:");
+        class_addMethod(layerCls, sel_registerName("setContentsHeadroom:"), (IMP)compat_noop_double, "v@:d");
+    }
+    Class mlCls = objc_getClass("CAMetalLayer");
+    if (mlCls) {
+        class_addMethod(mlCls, sel_registerName("wantsExtendedDynamicRangeContent"), (IMP)compat_ret_no, "c@:");
+        class_addMethod(mlCls, sel_registerName("setWantsExtendedDynamicRangeContent:"), (IMP)compat_noop_bool, "v@:c");
+        class_addMethod(mlCls, sel_registerName("EDRMetadata"), (IMP)compat_ret_nil, "@@:");
+        class_addMethod(mlCls, sel_registerName("setEDRMetadata:"), (IMP)compat_noop_1, "v@:@");
+    }
+    Class avpCls = objc_getClass("AVPlayer");
+    if (!avpCls) {
+        dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+        avpCls = objc_getClass("AVPlayer");
+    }
+    if (avpCls) {
+        class_addMethod(avpCls, sel_registerName("defaultRate"), (IMP)compat_ret_float_1, "f@:");
+        class_addMethod(avpCls, sel_registerName("setDefaultRate:"), (IMP)compat_noop_float, "v@:f");
+    }
+    Class unCls = objc_getClass("UNUserNotificationCenter");
+    if (!unCls) {
+        dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", RTLD_LAZY);
+        unCls = objc_getClass("UNUserNotificationCenter");
+    }
+    if (unCls) {
+        class_addMethod(unCls, sel_registerName("setBadgeCount:withCompletionHandler:"), (IMP)compat_un_set_badge_count, "v@:q@?");
     }
 }
 
