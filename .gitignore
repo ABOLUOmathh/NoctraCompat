@@ -5,3 +5,9 @@ build/
 .DS_Store
 __pycache__/
 *.pyc
+.gh_token
+*.ips
+*.log
+*.mobileprovision
+*.p12
+*.pem
