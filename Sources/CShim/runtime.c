@@ -100,6 +100,7 @@ const void *g_carray_anyobject_meta = NULL;
 const void *g_arraybuf_anyobject_meta = NULL;
 
 extern const void *ios16compat_cuc_witness_table(void);
+extern void ios16compat_prewarm_dblanim_wt(void);
 
 __attribute__((used, aligned(8)))
 void *_compat_gge_wp_storage[16] __asm__("_$s7SwiftUI20_GeometryGroupEffectVAA12ViewModifierAAWP");
@@ -201,6 +202,7 @@ static void compat_init_swift_metadata(void) {
     if (cuc_wt) {
         memcpy(_compat_cuc_wp_storage, cuc_wt, sizeof(_compat_cuc_wp_storage));
     }
+    ios16compat_prewarm_dblanim_wt();
     const void *awt = swift_getWitnessTable(&_compat_dblanim_mc, &_compat_dblanim_meta, NULL);
     if (awt) {
         memcpy(g_cgfloat_animatable_wt, awt, sizeof(g_cgfloat_animatable_wt));

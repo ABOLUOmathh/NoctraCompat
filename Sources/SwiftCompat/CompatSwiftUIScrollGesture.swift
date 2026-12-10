@@ -498,15 +498,17 @@ public struct CompatKeyframeTrackContentBuilder<Value: Animatable> {
     }
 }
 
-public struct CompatKeyframeTrack<Root, Value: Animatable, Content: CompatKeyframeTrackContent>: CompatKeyframes where Content.Value == Value {
+public struct CompatKeyframeTrack<Root, TrackValue: Animatable, Content: CompatKeyframeTrackContent>: CompatKeyframes where Content.Value == TrackValue {
+    public typealias Value = Root
+
     public init(
-        _ keyPath: WritableKeyPath<Root, Value>,
-        @CompatKeyframeTrackContentBuilder<Value> content: () -> Content
+        _ keyPath: WritableKeyPath<Root, TrackValue>,
+        @CompatKeyframeTrackContentBuilder<TrackValue> content: () -> Content
     ) {}
 
     public init(
-        @CompatKeyframeTrackContentBuilder<Value> content: () -> Content
-    ) where Root == Value {}
+        @CompatKeyframeTrackContentBuilder<TrackValue> content: () -> Content
+    ) where Root == TrackValue {}
 }
 
 public struct CompatEmptyKeyframes<Value>: CompatKeyframes {
@@ -587,6 +589,6 @@ extension View {
         @ViewBuilder content: @escaping @Sendable (CompatPlaceholderContentView<Self>, Value) -> Content,
         @CompatKeyframesBuilder<Value> keyframes: @escaping (Value) -> Tracks
     ) -> some View where Tracks.Value == Value {
-        content(CompatPlaceholderContentView(self), initialValue)
+        AnyView(content(CompatPlaceholderContentView(self), initialValue))
     }
 }

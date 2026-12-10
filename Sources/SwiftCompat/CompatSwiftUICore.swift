@@ -51,7 +51,7 @@ extension Text {
 //      _$s7SwiftUI4ViewPAAE8onChange2of7initial_Qrqd___Sbyqd___qd__tctSQRd__lF (+QOMQ)
 //      _$s7SwiftUI4ViewPAAE8onChange2of7initial_Qrqd___SbyyctSQRd__lF (+QOMQ)
 // ----------------------------------------------------------------------------
-private struct CompatOnChange2Modifier<V: Equatable>: ViewModifier {
+internal struct CompatOnChange2Modifier<V: Equatable>: ViewModifier {
     let value: V
     let initial: Bool
     let action: (V, V) -> Void
@@ -82,7 +82,7 @@ private struct CompatOnChange2Modifier<V: Equatable>: ViewModifier {
     }
 }
 
-private struct CompatOnChange0Modifier<V: Equatable>: ViewModifier {
+internal struct CompatOnChange0Modifier<V: Equatable>: ViewModifier {
     let value: V
     let initial: Bool
     let action: () -> Void
@@ -409,6 +409,20 @@ public struct DblAnimBox: Animatable {
         get { value }
         set { value = newValue }
     }
+}
+
+@inline(never)
+private func _compatForceResolveAnimatable<T: Animatable>(_ type: T.Type) -> Any.Type {
+    let dataType = T.AnimatableData.self
+    var zero = T.AnimatableData.zero
+    zero.scale(by: 1.0)
+    _ = zero
+    return dataType
+}
+
+@_cdecl("ios16compat_prewarm_dblanim_wt")
+public func _compatPrewarmDblAnimWT() {
+    _ = _compatForceResolveAnimatable(DblAnimBox.self)
 }
 
 public func _c_forceGeometryGroupEffectWP() -> any ViewModifier {
