@@ -6,7 +6,7 @@ import os
 // ============================================================================
 
 // ----------------------------------------------------------------------------
-// 1. Swift.Duration (@frozen 精确布局: _low: UInt64, _high: Int64)
+// 1. Swift.Duration (@frozen 精确布局: _low: UInt64, _high: Int64，128 位有符号阿秒)
 // ----------------------------------------------------------------------------
 @frozen
 public struct CompatDuration: Sendable, Equatable, Comparable {
@@ -18,24 +18,74 @@ public struct CompatDuration: Sendable, Equatable, Comparable {
         self._high = _high
     }
 
+    private static let attosecondsPerSecond: UInt64 = 1_000_000_000_000_000_000
+
+    private static func _fromComponents(seconds: Int64, attoseconds: Int64) -> CompatDuration {
+        let (uHi, uLo) = seconds.magnitude.multipliedFullWidth(by: attosecondsPerSecond)
+        let sHi: Int64
+        let sLo: UInt64
+        if seconds >= 0 {
+            sHi = Int64(bitPattern: uHi)
+            sLo = uLo
+        } else {
+            let (negLo, borrow) = (0 as UInt64).subtractingReportingOverflow(uLo)
+            let negHi = (~uHi) &+ (borrow ? 0 : 1)
+            sHi = Int64(bitPattern: negHi)
+            sLo = negLo
+        }
+        let aHi: Int64 = attoseconds < 0 ? -1 : 0
+        let aLo: UInt64 = UInt64(bitPattern: attoseconds)
+        let (low, carry) = sLo.addingReportingOverflow(aLo)
+        let high = sHi &+ aHi &+ (carry ? 1 : 0)
+        return CompatDuration(_high: high, low: low)
+    }
+
     public var components: (seconds: Int64, attoseconds: Int64) {
-        let total = _toSecondsDouble()
-        let secs = Int64(total)
-        let attos = Int64((total - Double(secs)) * 1_000_000_000_000_000_000.0)
-        return (secs, attos)
+        let isNeg = _high < 0
+        let uHigh: UInt64
+        let uLow: UInt64
+        if isNeg {
+            let (negLo, borrow) = (0 as UInt64).subtractingReportingOverflow(_low)
+            uHigh = UInt64(bitPattern: ~_high) &+ (borrow ? 0 : 1)
+            uLow = negLo
+        } else {
+            uHigh = UInt64(bitPattern: _high)
+            uLow = _low
+        }
+        let d = Self.attosecondsPerSecond
+        let qHigh = uHigh / d
+        let rHigh = uHigh % d
+        let (qLow, rem) = d.dividingFullWidth((high: rHigh, low: uLow))
+        let secsAbs: Int64 = (qHigh > 0 || qLow > UInt64(Int64.max)) ? Int64.max : Int64(qLow)
+        let attosAbs = Int64(rem)
+        return isNeg ? (-secsAbs, -attosAbs) : (secsAbs, attosAbs)
     }
 
     private func _toSecondsDouble() -> Double {
-        Double(_high) + Double(_low) / 1_000_000_000.0
+        let c = components
+        return Double(c.seconds) + Double(c.attoseconds) / 1_000_000_000_000_000_000.0
     }
 
     public static var zero: CompatDuration { CompatDuration(_high: 0, low: 0) }
 
     public static func seconds(_ seconds: Double) -> CompatDuration {
-        let secInt = Int64(seconds)
-        let frac = seconds - Double(secInt)
-        let ns = UInt64(max(0.0, frac) * 1_000_000_000.0)
-        return CompatDuration(_high: secInt, low: ns)
+        if !seconds.isFinite {
+            return seconds.sign == .minus
+                ? _fromComponents(seconds: -9_000_000_000, attoseconds: 0)
+                : _fromComponents(seconds: 9_000_000_000, attoseconds: 0)
+        }
+        let whole = seconds.rounded(.towardZero)
+        let frac = seconds - whole
+        let secInt: Int64
+        if whole >= Double(Int64.max) {
+            secInt = Int64.max
+        } else if whole <= Double(Int64.min) {
+            secInt = Int64.min
+        } else {
+            secInt = Int64(whole)
+        }
+        let attoInt = Int64((frac * 1_000_000_000_000_000_000.0).rounded())
+        return _fromComponents(seconds: secInt, attoseconds: attoInt)
     }
 
     public static func < (lhs: CompatDuration, rhs: CompatDuration) -> Bool {
@@ -44,7 +94,9 @@ public struct CompatDuration: Sendable, Equatable, Comparable {
     }
 
     public static func - (lhs: CompatDuration, rhs: CompatDuration) -> CompatDuration {
-        CompatDuration.seconds(lhs._toSecondsDouble() - rhs._toSecondsDouble())
+        let (low, borrow) = lhs._low.subtractingReportingOverflow(rhs._low)
+        let high = lhs._high &- rhs._high &- (borrow ? 1 : 0)
+        return CompatDuration(_high: high, low: low)
     }
 
     public static func / (lhs: CompatDuration, rhs: CompatDuration) -> Double {
@@ -53,7 +105,9 @@ public struct CompatDuration: Sendable, Equatable, Comparable {
     }
 
     public static func += (lhs: inout CompatDuration, rhs: CompatDuration) {
-        lhs = CompatDuration.seconds(lhs._toSecondsDouble() + rhs._toSecondsDouble())
+        let (low, carry) = lhs._low.addingReportingOverflow(rhs._low)
+        let high = lhs._high &+ rhs._high &+ (carry ? 1 : 0)
+        lhs = CompatDuration(_high: high, low: low)
     }
 }
 
@@ -91,14 +145,30 @@ public struct CompatContinuousClock: CompatClock {
 
         public func advanced(by duration: CompatDuration) -> Instant {
             let c = duration.components
-            let delta = Int64(c.seconds) * 1_000_000_000 + c.attoseconds / 1_000_000_000
-            let next = Int64(nanoseconds) + delta
-            return Instant(nanoseconds: UInt64(max(0, next)))
+            let maxSafeSecs: Int64 = 9_000_000_000
+            let clampedSecs = max(-maxSafeSecs, min(maxSafeSecs, c.seconds))
+            let deltaNs = clampedSecs &* 1_000_000_000 &+ (c.attoseconds / 1_000_000_000)
+            if deltaNs >= 0 {
+                let (res, ovf) = nanoseconds.addingReportingOverflow(UInt64(deltaNs))
+                return Instant(nanoseconds: ovf ? UInt64.max : res)
+            } else {
+                let sub = UInt64(deltaNs.magnitude)
+                return Instant(nanoseconds: nanoseconds > sub ? (nanoseconds - sub) : 0)
+            }
         }
 
         public func duration(to other: Instant) -> CompatDuration {
-            let diff = Int64(other.nanoseconds) - Int64(nanoseconds)
-            return CompatDuration.seconds(Double(diff) / 1_000_000_000.0)
+            if other.nanoseconds >= nanoseconds {
+                let diffNs = other.nanoseconds - nanoseconds
+                let (hi, lo) = diffNs.multipliedFullWidth(by: 1_000_000_000)
+                return CompatDuration(_high: Int64(bitPattern: hi), low: lo)
+            } else {
+                let diffNs = nanoseconds - other.nanoseconds
+                let (hi, lo) = diffNs.multipliedFullWidth(by: 1_000_000_000)
+                let (negLo, borrow) = (0 as UInt64).subtractingReportingOverflow(lo)
+                let negHi = (~hi) &+ (borrow ? 0 : 1)
+                return CompatDuration(_high: Int64(bitPattern: negHi), low: negLo)
+            }
         }
 
         public static func < (lhs: Instant, rhs: Instant) -> Bool {
