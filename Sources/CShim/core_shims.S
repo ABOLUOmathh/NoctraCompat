@@ -377,3 +377,142 @@ DEF_SWIFT_RR_REG 25
 DEF_SWIFT_RR_REG 26
 DEF_SWIFT_RR_REG 27
 DEF_SWIFT_RR_REG 28
+
+// ============================================================================
+// 9. Swift 5.6+ _swift_isUniquelyReferenced* -> iOS 15 原生 NonObjC 变体
+// ============================================================================
+TAIL_FWD _swift_isUniquelyReferenced, _swift_isUniquelyReferencedNonObjC
+TAIL_FWD _swift_isUniquelyReferenced_nonNull, _swift_isUniquelyReferencedNonObjC_nonNull
+TAIL_FWD _swift_isUniquelyReferenced_nonNull_bridgeObject, _swift_isUniquelyReferencedNonObjC_nonNull_bridgeObject
+
+// ============================================================================
+// 10. iOS 16+ ObjC 寄存器保留版 ARC (_objc_retain_xN / _objc_release_xN)
+//     转发至 iOS 15 原生 _objc_retain / _objc_release 并完整保护调用者寄存器
+// ============================================================================
+.p2align 2
+_compat_objc_retain_body:
+    stp x2,  x3,  [sp, #32]
+    stp x4,  x5,  [sp, #48]
+    stp x6,  x7,  [sp, #64]
+    stp x8,  x9,  [sp, #80]
+    stp x10, x11, [sp, #96]
+    stp x12, x13, [sp, #112]
+    stp x14, x15, [sp, #128]
+    stp q0,  q1,  [sp, #144]
+    stp q2,  q3,  [sp, #176]
+    stp q4,  q5,  [sp, #208]
+    stp q6,  q7,  [sp, #240]
+    bl _objc_retain
+    ldp q6,  q7,  [sp, #240]
+    ldp q4,  q5,  [sp, #208]
+    ldp q2,  q3,  [sp, #176]
+    ldp q0,  q1,  [sp, #144]
+    ldp x14, x15, [sp, #128]
+    ldp x12, x13, [sp, #112]
+    ldp x10, x11, [sp, #96]
+    ldp x8,  x9,  [sp, #80]
+    ldp x6,  x7,  [sp, #64]
+    ldp x4,  x5,  [sp, #48]
+    ldp x2,  x3,  [sp, #32]
+    ldp x0,  x1,  [sp, #16]
+    ldp x29, x30, [sp], #272
+    ret
+
+.p2align 2
+_compat_objc_release_body:
+    stp x2,  x3,  [sp, #32]
+    stp x4,  x5,  [sp, #48]
+    stp x6,  x7,  [sp, #64]
+    stp x8,  x9,  [sp, #80]
+    stp x10, x11, [sp, #96]
+    stp x12, x13, [sp, #112]
+    stp x14, x15, [sp, #128]
+    stp q0,  q1,  [sp, #144]
+    stp q2,  q3,  [sp, #176]
+    stp q4,  q5,  [sp, #208]
+    stp q6,  q7,  [sp, #240]
+    stp q16, q17, [sp, #272]
+    stp q18, q19, [sp, #304]
+    stp q20, q21, [sp, #336]
+    stp q22, q23, [sp, #368]
+    stp q24, q25, [sp, #400]
+    stp q26, q27, [sp, #432]
+    stp q28, q29, [sp, #464]
+    stp q30, q31, [sp, #496]
+    bl _objc_release
+    ldp q30, q31, [sp, #496]
+    ldp q28, q29, [sp, #464]
+    ldp q26, q27, [sp, #432]
+    ldp q24, q25, [sp, #400]
+    ldp q22, q23, [sp, #368]
+    ldp q20, q21, [sp, #336]
+    ldp q18, q19, [sp, #304]
+    ldp q16, q17, [sp, #272]
+    ldp q6,  q7,  [sp, #240]
+    ldp q4,  q5,  [sp, #208]
+    ldp q2,  q3,  [sp, #176]
+    ldp q0,  q1,  [sp, #144]
+    ldp x14, x15, [sp, #128]
+    ldp x12, x13, [sp, #112]
+    ldp x10, x11, [sp, #96]
+    ldp x8,  x9,  [sp, #80]
+    ldp x6,  x7,  [sp, #64]
+    ldp x4,  x5,  [sp, #48]
+    ldp x2,  x3,  [sp, #32]
+    ldp x0,  x1,  [sp, #16]
+    ldp x29, x30, [sp]
+    add sp,  sp,  #528
+    ret
+
+.macro DEF_OBJC_RR_REG n
+.globl _objc_retain_x\n
+.p2align 2
+_objc_retain_x\n:
+    cbz x\n, 1f
+    stp x29, x30, [sp, #-272]!
+    mov x29, sp
+    stp x0, x1, [sp, #16]
+    mov x0, x\n
+    b _compat_objc_retain_body
+1:
+    ret
+
+.globl _objc_release_x\n
+.p2align 2
+_objc_release_x\n:
+    cbz x\n, 2f
+    sub sp, sp, #528
+    stp x29, x30, [sp]
+    mov x29, sp
+    stp x0, x1, [sp, #16]
+    mov x0, x\n
+    b _compat_objc_release_body
+2:
+    ret
+.endm
+
+DEF_OBJC_RR_REG 1
+DEF_OBJC_RR_REG 2
+DEF_OBJC_RR_REG 3
+DEF_OBJC_RR_REG 4
+DEF_OBJC_RR_REG 5
+DEF_OBJC_RR_REG 6
+DEF_OBJC_RR_REG 7
+DEF_OBJC_RR_REG 8
+DEF_OBJC_RR_REG 9
+DEF_OBJC_RR_REG 10
+DEF_OBJC_RR_REG 11
+DEF_OBJC_RR_REG 12
+DEF_OBJC_RR_REG 13
+DEF_OBJC_RR_REG 14
+DEF_OBJC_RR_REG 15
+DEF_OBJC_RR_REG 19
+DEF_OBJC_RR_REG 20
+DEF_OBJC_RR_REG 21
+DEF_OBJC_RR_REG 22
+DEF_OBJC_RR_REG 23
+DEF_OBJC_RR_REG 24
+DEF_OBJC_RR_REG 25
+DEF_OBJC_RR_REG 26
+DEF_OBJC_RR_REG 27
+DEF_OBJC_RR_REG 28

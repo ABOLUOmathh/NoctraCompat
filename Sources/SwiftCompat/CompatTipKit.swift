@@ -113,10 +113,12 @@ extension CompatTip {
     }
 }
 
+@objc public protocol CompatUIPopoverPresentationControllerSourceItem {}
+
 public class CompatTipUIPopoverViewController: UIViewController {
     public init<T: CompatTip>(
         _ tip: T,
-        sourceItem: any UIPopoverPresentationControllerSourceItem,
+        sourceItem: any CompatUIPopoverPresentationControllerSourceItem,
         actionHandler: @escaping (CompatTips.Action) -> Void = { _ in }
     ) {
         super.init(nibName: nil, bundle: nil)

@@ -1,8 +1,8 @@
-name: Build libiOS16Compat.dylib (arm64 iOS 16.0+)
+name: Build libiOS15Compat.dylib (arm64 iOS 15.0+)
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ ios15 ]
     paths-ignore:
       - 'README.md'
       - '.gitignore'
@@ -12,11 +12,11 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-ios16-compat
+  group: build-ios15-compat
   cancel-in-progress: true
 
 jobs:
-  build-ios16-compat:
+  build-ios15-compat:
     runs-on: macos-15-intel
     steps:
       - name: Checkout repository
@@ -27,7 +27,7 @@ jobs:
           xcode-select -p
           xcodebuild -version
 
-      - name: Build libiOS16Compat.dylib
+      - name: Build libiOS15Compat.dylib
         run: |
           chmod +x scripts/build.sh
           set -o pipefail
@@ -37,29 +37,29 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: libiOS16Compat-ios16-arm64
+          name: libiOS15Compat-ios15-arm64
           path: |
-            build/libiOS16Compat.dylib
+            build/libiOS15Compat.dylib
             build/alias_report.txt
             build/aliases.txt
             build.log
           retention-days: 30
 
-      - name: Publish outputs to latest-build pre-release
+      - name: Publish outputs to latest-build-ios15 pre-release
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete latest-build --yes || true
-          git push origin :refs/tags/latest-build || true
+          gh release delete latest-build-ios15 --yes || true
+          git push origin :refs/tags/latest-build-ios15 || true
           FILES=()
-          for f in build.log build/alias_report.txt build/aliases.txt build/libiOS16Compat.dylib; do
+          for f in build.log build/alias_report.txt build/aliases.txt build/libiOS15Compat.dylib; do
             [ -f "$f" ] && FILES+=("$f")
           done
           if [ "${#FILES[@]}" -gt 0 ]; then
-            gh release create latest-build "${FILES[@]}" \
+            gh release create latest-build-ios15 "${FILES[@]}" \
               --target "${{ github.sha }}" \
               --prerelease \
-              --title "Latest Build (#${{ github.run_number }})" \
-              --notes "Automated arm64 iOS 16.0+ build outputs."
+              --title "Latest iOS 15 Build (#${{ github.run_number }})" \
+              --notes "Automated arm64 iOS 15.0+ build outputs."
           fi

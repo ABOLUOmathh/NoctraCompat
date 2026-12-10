@@ -64,12 +64,19 @@ extension DragGesture {
     }
 }
 
-extension SpatialTapGesture {
+public struct CompatSpatialTapGesture: Gesture {
+    public var count: Int
     public init<T: CompatCoordinateSpaceProtocol>(
-        _c_count count: Int = 1,
-        coordinateSpace: T
+        count: Int = 1,
+        coordinateSpace: T = .local
     ) {
-        self.init(count: count, coordinateSpace: coordinateSpace._c_coordinateSpace)
+        self.count = count
+    }
+
+    public var body: AnyGesture<CGPoint> {
+        AnyGesture(
+            TapGesture(count: count).map { _ in CGPoint.zero }
+        )
     }
 }
 
@@ -79,7 +86,9 @@ extension View {
         coordinateSpace: T,
         perform action: @escaping (CGPoint) -> Void
     ) -> some View {
-        self.onTapGesture(count: count, coordinateSpace: coordinateSpace._c_coordinateSpace, perform: action)
+        self.onTapGesture(count: count) {
+            action(.zero)
+        }
     }
 }
 

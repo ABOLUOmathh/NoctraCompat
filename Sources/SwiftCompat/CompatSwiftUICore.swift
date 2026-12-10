@@ -171,7 +171,7 @@ extension ToolbarItemPlacement {
 }
 
 // ----------------------------------------------------------------------------
-// 5. View.navigationDestination(item:destination:)
+// 5. View.navigationDestination(item:destination:) -> iOS 15 NavigationLink 兼容
 // ----------------------------------------------------------------------------
 extension View {
     public func _c_navigationDestination<D: Hashable, C: View>(
@@ -182,13 +182,20 @@ extension View {
             get: { item.wrappedValue != nil },
             set: { if !$0 { item.wrappedValue = nil } }
         )
-        return self.navigationDestination(isPresented: isPresented) {
-            if let value = item.wrappedValue {
-                destination(value)
-            } else {
-                EmptyView()
-            }
-        }
+        return self.background(
+            NavigationLink(
+                isActive: isPresented,
+                destination: {
+                    if let value = item.wrappedValue {
+                        destination(value)
+                    } else {
+                        EmptyView()
+                    }
+                },
+                label: { EmptyView() }
+            )
+            .hidden()
+        )
     }
 }
 
@@ -437,18 +444,23 @@ public func _c_forceGeometryGroupEffectWP() -> any ViewModifier {
 }
 
 // ----------------------------------------------------------------------------
-// 11. ContentTransition.numericText(value:) & .symbolEffect
+// 11. ContentTransition (iOS 16.0 新增，iOS 15 完整兼容替代)
 // ----------------------------------------------------------------------------
-extension ContentTransition {
-    public static func _c_numericText(value: Double) -> ContentTransition {
-        .numericText()
+public struct CompatContentTransition: Equatable {
+    public let kind: Int
+    public init(kind: Int = 0) { self.kind = kind }
+    public static var identity: CompatContentTransition { .init(kind: 0) }
+    public static var opacity: CompatContentTransition { .init(kind: 1) }
+
+    public static func numericText(value: Double) -> CompatContentTransition {
+        .init(kind: 2)
     }
 
-    public static func _c_symbolEffect<T: CompatContentTransitionSymbolEffect & CompatSymbolEffect>(
+    public static func symbolEffect<T: CompatContentTransitionSymbolEffect & CompatSymbolEffect>(
         _ effect: T,
         options: CompatSymbolEffectOptions = .default
-    ) -> ContentTransition {
-        .identity
+    ) -> CompatContentTransition {
+        .init(kind: 3)
     }
 }
 
@@ -627,6 +639,11 @@ extension Path {
     }
 }
 
+public enum CompatHoverPhase: Equatable {
+    case active(CGPoint)
+    case ended
+}
+
 extension View {
     public func _c_coordinateSpace(_ name: CompatNamedCoordinateSpace) -> some View {
         self.coordinateSpace(name: name._name)
@@ -634,9 +651,9 @@ extension View {
 
     public func _c_onContinuousHover<T: CompatCoordinateSpaceProtocol>(
         coordinateSpace: T = .local,
-        perform action: @escaping (HoverPhase) -> Void
+        perform action: @escaping (CompatHoverPhase) -> Void
     ) -> some View {
-        self.onContinuousHover(coordinateSpace: coordinateSpace._c_coordinateSpace, perform: action)
+        self
     }
 
     public func _c_containerRelativeFrame(

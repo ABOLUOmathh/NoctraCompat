@@ -1,5 +1,11 @@
 import Foundation
-import CoreTransferable
+
+public protocol CompatTransferable {}
+public protocol CompatTransferRepresentation {
+    associatedtype Item
+}
+
+extension String: CompatTransferable {}
 
 // ============================================================================
 // 1. Foundation.URL.init(string:encodingInvalidCharacters:) (iOS 17+)
@@ -84,10 +90,10 @@ extension String {
 //      _$s16CoreTransferable22TransferRepresentationPAAE17suggestedFileNameyQrSSSg4ItemQzYbcF
 //      _$s16CoreTransferable22TransferRepresentationPAAE17suggestedFileNameyQrSSSg4ItemQzYbcFQOMQ
 // ============================================================================
-extension TransferRepresentation {
+extension CompatTransferRepresentation {
     public func _c_suggestedFileName(
         _ fileName: @escaping @Sendable (Item) -> String?
-    ) -> some TransferRepresentation {
+    ) -> some CompatTransferRepresentation {
         self
     }
 }

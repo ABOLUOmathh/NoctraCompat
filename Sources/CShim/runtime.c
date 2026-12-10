@@ -177,6 +177,40 @@ static id compat_edr_hlg_ambient(id self, SEL _cmd, id ambientData) {
     return ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("HLGMetadata"));
 }
 
+static void compat_vc_set_needs_orient(id self, SEL _cmd) {
+    ((void (*)(id, SEL))objc_msgSend)((id)objc_getClass("UIViewController"), sel_registerName("attemptRotationToDeviceOrientation"));
+}
+
+static void compat_ws_request_geom_update(id self, SEL _cmd, id prefs, void *errorHandler) {
+    if (prefs && ((signed char (*)(id, SEL, SEL))objc_msgSend)(prefs, sel_registerName("respondsToSelector:"), sel_registerName("interfaceOrientations"))) {
+        unsigned long mask = ((unsigned long (*)(id, SEL))objc_msgSend)(prefs, sel_registerName("interfaceOrientations"));
+        long devOrient = 0;
+        if (mask & (1UL << 3)) {
+            devOrient = 4; // UIInterfaceOrientationLandscapeLeft -> UIDeviceOrientationLandscapeRight
+        } else if (mask & (1UL << 4)) {
+            devOrient = 3; // UIInterfaceOrientationLandscapeRight -> UIDeviceOrientationLandscapeLeft
+        } else if (mask & (1UL << 1)) {
+            devOrient = 1; // UIInterfaceOrientationPortrait
+        } else if (mask & (1UL << 2)) {
+            devOrient = 2; // UIInterfaceOrientationPortraitUpsideDown
+        }
+        if (devOrient != 0) {
+            id devCls = (id)objc_getClass("UIDevice");
+            id curDev = ((id (*)(id, SEL))objc_msgSend)(devCls, sel_registerName("currentDevice"));
+            id nsNum = ((id (*)(id, SEL, long))objc_msgSend)((id)objc_getClass("NSNumber"), sel_registerName("numberWithInteger:"), devOrient);
+            id key = (id)CFSTR("orientation");
+            ((void (*)(id, SEL, id, id))objc_msgSend)(curDev, sel_registerName("setValue:forKey:"), nsNum, key);
+        }
+    }
+    ((void (*)(id, SEL))objc_msgSend)((id)objc_getClass("UIViewController"), sel_registerName("attemptRotationToDeviceOrientation"));
+    if (errorHandler) {
+        struct compat_block_literal *blk = (struct compat_block_literal *)errorHandler;
+        if (blk->invoke) {
+            ((void (*)(void *, id))blk->invoke)(errorHandler, nil);
+        }
+    }
+}
+
 static void compat_install_objc_selectors(void) {
     Class tcCls = objc_getClass("UITraitCollection");
     if (tcCls) {
@@ -254,7 +288,29 @@ static void compat_install_objc_selectors(void) {
     if (edrCls) {
         class_addMethod(object_getClass((id)edrCls), sel_registerName("HLGMetadataWithAmbientViewingEnvironment:"), (IMP)compat_edr_hlg_ambient, "@@:@");
     }
+    Class wsCls = objc_getClass("UIWindowScene");
+    if (wsCls) {
+        class_addMethod(wsCls, sel_registerName("requestGeometryUpdateWithPreferences:errorHandler:"), (IMP)compat_ws_request_geom_update, "v@:@@?");
+        class_addMethod(wsCls, sel_registerName("effectiveGeometry"), (IMP)compat_ret_self, "@@:");
+    }
+    if (vcCls) {
+        class_addMethod(vcCls, sel_registerName("setNeedsUpdateOfSupportedInterfaceOrientations"), (IMP)compat_vc_set_needs_orient, "v@:");
+    }
+    Class btnCls = objc_getClass("UIButton");
+    if (btnCls) {
+        class_addMethod(btnCls, sel_registerName("setPreferredBehavioralStyle:"), (IMP)compat_noop_long, "v@:q");
+    }
 }
+
+// iOS 16.0 新增可写全局常量（在 iOS 15.x 兜底，iOS 16+ 构造函数中自动透传原生指针）
+__attribute__((used, visibility("default")))
+CFStringRef UIWindowSceneSessionRoleExternalDisplayNonInteractive = CFSTR("UIWindowSceneSessionRoleExternalDisplayNonInteractive");
+
+__attribute__((used, visibility("default")))
+CFStringRef kCGColorSpaceITUR_709_HLG = CFSTR("kCGColorSpaceITUR_2100_HLG");
+
+__attribute__((used, visibility("default")))
+CFStringRef kCGColorSpaceITUR_709_PQ = CFSTR("kCGColorSpaceITUR_2100_PQ");
 
 // iOS 16.0 (20A362) 缺失的 CoreMedia 常量（头文件标 ios(16.0)，实际 16.1 起导出）
 // 编译期初始化为原生字符串值，确保任意时机读取均有效；
@@ -274,6 +330,26 @@ static void compat_init_swift_metadata(void) {
         CFStringRef *native_hdr10plus = (CFStringRef *)dlsym(cm_handle, "kCMSampleAttachmentKey_HDR10PlusPerFrameData");
         if (native_hdr10plus && *native_hdr10plus) {
             kCMSampleAttachmentKey_HDR10PlusPerFrameData = *native_hdr10plus;
+        }
+    }
+    void *cg_handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY | RTLD_NOLOAD);
+    if (!cg_handle) {
+        cg_handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+    }
+    if (cg_handle) {
+        CFStringRef *n709hlg = (CFStringRef *)dlsym(cg_handle, "kCGColorSpaceITUR_709_HLG");
+        CFStringRef *n2100hlg = (CFStringRef *)dlsym(cg_handle, "kCGColorSpaceITUR_2100_HLG");
+        if (n709hlg && *n709hlg) {
+            kCGColorSpaceITUR_709_HLG = *n709hlg;
+        } else if (n2100hlg && *n2100hlg) {
+            kCGColorSpaceITUR_709_HLG = *n2100hlg;
+        }
+        CFStringRef *n709pq = (CFStringRef *)dlsym(cg_handle, "kCGColorSpaceITUR_709_PQ");
+        CFStringRef *n2100pq = (CFStringRef *)dlsym(cg_handle, "kCGColorSpaceITUR_2100_PQ");
+        if (n709pq && *n709pq) {
+            kCGColorSpaceITUR_709_PQ = *n709pq;
+        } else if (n2100pq && *n2100pq) {
+            kCGColorSpaceITUR_709_PQ = *n2100pq;
         }
     }
     const void *anyobj_meta = (const void *)(_compat_anyobject_fullmeta + 8);

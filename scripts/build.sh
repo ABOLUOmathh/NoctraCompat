@@ -11,28 +11,32 @@ echo "==> 使用 Xcode SDK: $SDK"
 xcodebuild -version || true
 xcrun swiftc --version
 
-echo "==> [1/5] 编译 C/ASM 底层兼容垫片 (arm64-apple-ios16.0)"
-xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" \
+echo "==> [1/5] 编译 C/ASM 底层兼容垫片 (arm64-apple-ios15.0)"
+xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -isysroot "$SDK" \
   -O2 -fPIC -c "$ROOT/Sources/CShim/runtime.c" -o "$BUILD/runtime.o"
-xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" \
+xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -isysroot "$SDK" \
   -O2 -fPIC -c "$ROOT/Sources/CShim/core_shims.S" -o "$BUILD/core_shims.o"
 
-echo "==> [2/5] 编译 Swift 兼容层 (arm64-apple-ios16.0, library-evolution)"
+echo "==> [2/5] 编译 Swift 兼容层 (arm64-apple-ios15.0, library-evolution)"
 SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatObservation.swift"
   "$ROOT/Sources/SwiftCompat/CompatSymbols.swift"
   "$ROOT/Sources/SwiftCompat/CompatFoundationConcurrency.swift"
+  "$ROOT/Sources/SwiftCompat/CompatFoundation15.swift"
   "$ROOT/Sources/SwiftCompat/CompatNetwork.swift"
   "$ROOT/Sources/SwiftCompat/CompatUIKit.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUICore.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUIScrollGesture.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUIText.swift"
+  "$ROOT/Sources/SwiftCompat/CompatSwiftUI15.swift"
+  "$ROOT/Sources/SwiftCompat/CompatMediaUI15.swift"
+  "$ROOT/Sources/SwiftCompat/CompatStoreMusic15.swift"
   "$ROOT/Sources/SwiftCompat/CompatTipKit.swift"
   "$ROOT/Sources/SwiftCompat/CompatCloudKit.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
-  -target arm64-apple-ios16.0 \
+  -target arm64-apple-ios15.0 \
   -sdk "$SDK" \
   -module-name NoctraCompat \
   -parse-as-library \
@@ -52,22 +56,20 @@ python3 "$ROOT/scripts/make_aliases.py" \
   "$BUILD/fallback.S" \
   "$BUILD/alias_report.txt"
 
-xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" \
+xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -isysroot "$SDK" \
   -O2 -fPIC -c "$BUILD/fallback.S" -o "$BUILD/fallback.o"
 
-echo "==> [4/5] 链接最终 libiOS16Compat.dylib"
-# 注意: -Wl,-alias_list 将 NoctraCompat 中的真实 Swift 符号以 Apple 原生符号名导出
-# 同时注意让 URL.init(string:encodingInvalidCharacters:) 优先使用 Swift 实现（core_shims.S 中已标记 .weak_definition）
+echo "==> [4/5] 链接最终 libiOS15Compat.dylib"
 xcrun --sdk iphoneos swiftc \
-  -target arm64-apple-ios16.0 \
+  -target arm64-apple-ios15.0 \
   -sdk "$SDK" \
   -emit-library \
-  -o "$BUILD/libiOS16Compat.dylib" \
+  -o "$BUILD/libiOS15Compat.dylib" \
   "$BUILD/runtime.o" \
   "$BUILD/core_shims.o" \
   "$BUILD/SwiftCompat.o" \
   "$BUILD/fallback.o" \
-  -Xlinker -install_name -Xlinker "@rpath/libiOS16Compat.dylib" \
+  -Xlinker -install_name -Xlinker "@rpath/libiOS15Compat.dylib" \
   -Xlinker -alias_list -Xlinker "$BUILD/aliases.txt" \
   -framework CoreFoundation \
   -framework Foundation \
@@ -77,29 +79,18 @@ xcrun --sdk iphoneos swiftc \
   -framework CryptoKit \
   -framework Network \
   -framework CFNetwork \
-  -framework CoreTransferable \
   -framework CoreGraphics \
-  -framework CloudKit
+  -framework CloudKit \
+  -framework QuartzCore \
+  -framework AVFoundation \
+  -framework CoreMedia \
+  -framework StoreKit \
+  -framework MusicKit
 
-echo "==> [5/5] 完整性自检 (校验全量目标符号 + 动态库依赖 + @frozen SDK 核查)"
-otool -L "$BUILD/libiOS16Compat.dylib"
+echo "==> [5/5] 完整性自检 (校验全量目标符号 + 动态库依赖)"
+otool -L "$BUILD/libiOS15Compat.dylib"
 
-# 输出 SDK 中新增关键类型的 @frozen 声明，方便核验 ABI 布局
-python3 - "$SDK" << 'PYFROZEN' || true
-import pathlib, re, sys
-sdk = pathlib.Path(sys.argv[1])
-targets = ["_TextRendererViewModifier", "_IndefiniteSymbolEffectModifier", "LazyState", "MoveKeyframe", "PagingScrollTargetBehavior", "UIContentUnavailableConfiguration", "UITraitOverrides", "SymbolEffectConfiguration", "CKSyncEngine", "TipUIPopoverViewController"]
-for fw in ["SwiftUI", "SwiftUICore", "UIKit", "Symbols", "CloudKit", "TipKit"]:
-    for p in (sdk / "System/Library/Frameworks" / f"{fw}.framework").rglob("arm64-apple-ios.swiftinterface"):
-        txt = p.read_text(encoding="utf-8", errors="ignore")
-        for t in targets:
-            for m in re.finditer(rf"(@frozen\s+)?(public\s+)?(struct|class|enum)\s+{t}\b[^\{{]*\{{", txt):
-                block = txt[m.start():m.start()+320].replace("\n", " ")
-                if "@frozen" in block or t in ("_TextRendererViewModifier", "_IndefiniteSymbolEffectModifier", "LazyState"):
-                    print(f"[SDK-AUDIT {fw}] {block[:240]}")
-PYFROZEN
-
-python3 - "$ROOT/required_symbols.txt" "$BUILD/libiOS16Compat.dylib" << 'PY'
+python3 - "$ROOT/required_symbols.txt" "$BUILD/libiOS15Compat.dylib" << 'PY'
 import subprocess, sys
 req = [l.strip() for l in open(sys.argv[1]) if l.strip()]
 res = subprocess.run(["nm", "-gU", sys.argv[2]], capture_output=True, text=True, check=True)
