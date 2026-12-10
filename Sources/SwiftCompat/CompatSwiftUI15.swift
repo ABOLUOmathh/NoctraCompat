@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import SwiftUI
 import UIKit
 
@@ -102,6 +103,7 @@ public struct CompatLayoutSubviews: Equatable, RandomAccessCollection {
     public var startIndex: Int { _items.startIndex }
     public var endIndex: Int { _items.endIndex }
     public subscript(position: Int) -> CompatLayoutSubview { _items[position] }
+    public subscript(bounds: Range<Int>) -> ArraySlice<CompatLayoutSubview> { _items[bounds] }
 }
 
 public protocol CompatLayout: Animatable {
@@ -451,14 +453,33 @@ public struct CompatFocusedObject<ObjectType: ObservableObject>: DynamicProperty
     }
 }
 
-extension ObservableObject {
-    public static var _c_focusedValueKey: WritableKeyPath<FocusedValues, Self?> {
-        \FocusedValues[_CompatFocusedObjectKey<Self>.self]
+private let _compatFocusedLock = NSLock()
+private var _compatFocusedStorage: [ObjectIdentifier: AnyObject] = [:]
+
+private struct _CompatFocusedKeyToken<T>: Hashable {
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+    func hash(into hasher: inout Hasher) {}
+}
+
+extension FocusedValues {
+    fileprivate subscript<T: AnyObject>(_ token: _CompatFocusedKeyToken<T>) -> T? {
+        get {
+            _compatFocusedLock.lock()
+            defer { _compatFocusedLock.unlock() }
+            return _compatFocusedStorage[ObjectIdentifier(T.self)] as? T
+        }
+        set {
+            _compatFocusedLock.lock()
+            defer { _compatFocusedLock.unlock() }
+            _compatFocusedStorage[ObjectIdentifier(T.self)] = newValue
+        }
     }
 }
 
-private struct _CompatFocusedObjectKey<T: ObservableObject>: FocusedValueKey {
-    typealias Value = T
+extension ObservableObject {
+    public static var _c_focusedValueKey: WritableKeyPath<FocusedValues, Self?> {
+        \FocusedValues[_CompatFocusedKeyToken<Self>()]
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -569,7 +590,7 @@ extension ToolbarContent {
         content: _GraphValue<Self>,
         inputs: _ViewInputs
     ) -> _ViewOutputs {
-        _ViewOutputs()
+        fatalError("iOS 15 ToolbarContent legacy path used")
     }
 }
 
