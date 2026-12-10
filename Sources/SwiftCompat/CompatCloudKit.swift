@@ -6,7 +6,7 @@ import CloudKit
 //   - 在 iOS 16 上提供合法类型、协议、序列化结构与无崩溃异步方法
 // ============================================================================
 
-public protocol CompatCKSyncEngineDelegate {
+public protocol CompatCKSyncEngineDelegate: AnyObject {
     func handleEvent(_ event: CompatCKSyncEngine.Event, syncEngine: CompatCKSyncEngine) async
     func nextRecordZoneChangeBatch(_ context: CompatCKSyncEngine.SendChangesContext, syncEngine: CompatCKSyncEngine) async -> CompatCKSyncEngine.RecordZoneChangeBatch?
     func nextFetchChangesOptions(_ context: CompatCKSyncEngine.FetchChangesContext, syncEngine: CompatCKSyncEngine) async -> CompatCKSyncEngine.FetchChangesOptions
