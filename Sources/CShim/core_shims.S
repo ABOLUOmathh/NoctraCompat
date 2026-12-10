@@ -172,11 +172,6 @@ _$s7SwiftUI5ShapeP23layoutDirectionBehaviorAA06LayouteF0OvgTq:
     .long 0x00000032
     .long 0
 
-.globl _$s7SwiftUI6LayoutP05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueVyxG_AA01_E6InputsVAA01_e4ListI0VAA01_J0V_ANtXEtFZTq
-_$s7SwiftUI6LayoutP05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueVyxG_AA01_E6InputsVAA01_e4ListI0VAA01_J0V_ANtXEtFZTq:
-    .long 0x00000010
-    .long 0
-
 // ============================================================================
 // 6. CoreGraphics.CGFloat / Swift.Double : SwiftUI.Animatable 真实协议遵循描述符
 //    并正式注册到 __TEXT,__swift5_proto，确保运行时 swift_conformsToProtocol 与

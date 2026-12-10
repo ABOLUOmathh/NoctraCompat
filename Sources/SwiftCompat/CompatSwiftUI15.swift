@@ -117,6 +117,11 @@ public protocol CompatLayout: Animatable {
     func placeSubviews(in bounds: CGRect, proposal: CompatProposedViewSize, subviews: Self.Subviews, cache: inout Self.Cache)
     func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: CompatProposedViewSize, subviews: Self.Subviews, cache: inout Self.Cache) -> CGFloat?
     func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: CompatProposedViewSize, subviews: Self.Subviews, cache: inout Self.Cache) -> CGFloat?
+    static func _makeLayoutView(
+        root: _GraphValue<Self>,
+        inputs: _ViewInputs,
+        body: (_Graph, _ViewInputs) -> _ViewListOutputs
+    ) -> _ViewOutputs
 }
 
 extension CompatLayout {
@@ -520,9 +525,19 @@ public struct Compat_OverlayPreferenceModifier<Key: PreferenceKey, Overlay: View
         self.alignment = alignment
     }
 
+    @ViewBuilder
     public func body(content: Content) -> some View {
-        content.overlayPreferenceValue(Key.self) { val in
-            transform(val)
+        if alignment == .center {
+            content.overlayPreferenceValue(Key.self) { val in
+                transform(val)
+            }
+        } else {
+            content.overlayPreferenceValue(Key.self) { val in
+                ZStack(alignment: alignment) {
+                    Color.clear.allowsHitTesting(false)
+                    transform(val)
+                }
+            }
         }
     }
 }
@@ -632,9 +647,7 @@ extension View {
         alignment: Alignment = .center,
         @ViewBuilder _ transform: @escaping (K.Value) -> V
     ) -> some View {
-        self.overlayPreferenceValue(key) { val in
-            transform(val)
-        }
+        self.modifier(Compat_OverlayPreferenceModifier<K, V>(alignment: alignment, transform: transform))
     }
 
     public func _c_scrollDismissesKeyboard(_ mode: CompatScrollDismissesKeyboardMode) -> some View {
