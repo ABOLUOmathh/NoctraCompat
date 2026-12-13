@@ -225,33 +225,50 @@ static void compat_un_set_badge_count(id self, SEL _cmd, long count, void *compl
     }
 }
 
+static id compat_font_sys_size_weight_width(id self, SEL _cmd, double size, double weight, double width) {
+    (void)_cmd;
+    (void)width;
+    return ((id (*)(id, SEL, double, double))objc_msgSend)(
+        self, sel_registerName("systemFontOfSize:weight:"), size, weight);
+}
+
 static void compat_ws_request_geom_update(id self, SEL _cmd, id prefs, void *errorHandler) {
+    (void)self;
+    (void)_cmd;
+    // Apple API 规定 errorHandler 仅在错误发生时触发且参数非空；成功路径调用 errorHandler(nil) 会导致 Swift 错误桥接崩溃
+    (void)errorHandler;
     if (prefs && ((signed char (*)(id, SEL, SEL))objc_msgSend)(prefs, sel_registerName("respondsToSelector:"), sel_registerName("interfaceOrientations"))) {
         unsigned long mask = ((unsigned long (*)(id, SEL))objc_msgSend)(prefs, sel_registerName("interfaceOrientations"));
-        long devOrient = 0;
-        if (mask & (1UL << 3)) {
-            devOrient = 4; // UIInterfaceOrientationLandscapeLeft -> UIDeviceOrientationLandscapeRight
-        } else if (mask & (1UL << 4)) {
-            devOrient = 3; // UIInterfaceOrientationLandscapeRight -> UIDeviceOrientationLandscapeLeft
-        } else if (mask & (1UL << 1)) {
-            devOrient = 1; // UIInterfaceOrientationPortrait
-        } else if (mask & (1UL << 2)) {
-            devOrient = 2; // UIInterfaceOrientationPortraitUpsideDown
-        }
-        if (devOrient != 0) {
-            id devCls = (id)objc_getClass("UIDevice");
-            id curDev = ((id (*)(id, SEL))objc_msgSend)(devCls, sel_registerName("currentDevice"));
-            id nsNum = ((id (*)(id, SEL, long))objc_msgSend)((id)objc_getClass("NSNumber"), sel_registerName("numberWithInteger:"), devOrient);
-            id key = (id)CFSTR("orientation");
-            ((void (*)(id, SEL, id, id))objc_msgSend)(curDev, sel_registerName("setValue:forKey:"), nsNum, key);
+        int allowPortrait = (mask & ((1UL << 1) | (1UL << 2))) != 0;
+        int allowLandscape = (mask & ((1UL << 3) | (1UL << 4))) != 0;
+        if (!(allowPortrait && allowLandscape)) {
+            long devOrient = 0;
+            if (mask & (1UL << 3)) {
+                devOrient = 3;
+            } else if (mask & (1UL << 4)) {
+                devOrient = 4;
+            } else if (mask & (1UL << 1)) {
+                devOrient = 1;
+            } else if (mask & (1UL << 2)) {
+                devOrient = 2;
+            }
+            if (devOrient != 0) {
+                Class devCls = objc_getClass("UIDevice");
+                Class numCls = objc_getClass("NSNumber");
+                if (devCls && numCls) {
+                    id curDev = ((id (*)(id, SEL))objc_msgSend)((id)devCls, sel_registerName("currentDevice"));
+                    id nsNum = ((id (*)(id, SEL, long))objc_msgSend)((id)numCls, sel_registerName("numberWithInteger:"), devOrient);
+                    if (curDev && nsNum) {
+                        id key = (id)CFSTR("orientation");
+                        ((void (*)(id, SEL, id, id))objc_msgSend)(curDev, sel_registerName("setValue:forKey:"), nsNum, key);
+                    }
+                }
+            }
         }
     }
-    ((void (*)(id, SEL))objc_msgSend)((id)objc_getClass("UIViewController"), sel_registerName("attemptRotationToDeviceOrientation"));
-    if (errorHandler) {
-        struct compat_block_literal *blk = (struct compat_block_literal *)errorHandler;
-        if (blk->invoke) {
-            ((void (*)(void *, id))blk->invoke)(errorHandler, nil);
-        }
+    Class vcCls = objc_getClass("UIViewController");
+    if (vcCls) {
+        ((void (*)(id, SEL))objc_msgSend)((id)vcCls, sel_registerName("attemptRotationToDeviceOrientation"));
     }
 }
 
@@ -336,6 +353,11 @@ static void compat_install_objc_selectors(void) {
     if (wsCls) {
         class_addMethod(wsCls, sel_registerName("requestGeometryUpdateWithPreferences:errorHandler:"), (IMP)compat_ws_request_geom_update, "v@:@@?");
         class_addMethod(wsCls, sel_registerName("effectiveGeometry"), (IMP)compat_ret_self, "@@:");
+        class_addMethod(wsCls, sel_registerName("isInteractivelyResizing"), (IMP)compat_ret_no, "c@:");
+    }
+    Class fontCls = objc_getClass("UIFont");
+    if (fontCls) {
+        class_addMethod(object_getClass((id)fontCls), sel_registerName("systemFontOfSize:weight:width:"), (IMP)compat_font_sys_size_weight_width, "@@:ddd");
     }
     if (vcCls) {
         class_addMethod(vcCls, sel_registerName("setNeedsUpdateOfSupportedInterfaceOrientations"), (IMP)compat_vc_set_needs_orient, "v@:");
