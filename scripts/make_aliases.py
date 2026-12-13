@@ -14,6 +14,8 @@ TYPE_MAP = [
     ("NoctraCompat.CompatViewAlignedScrollTargetBehavior", "SwiftUI.ViewAlignedScrollTargetBehavior"),
     ("NoctraCompat.CompatUIContentUnavailableConfiguration", "UIKit.UIContentUnavailableConfiguration"),
     ("NoctraCompat.CompatUISymbolEffectCompletionContext", "UIKit.UISymbolEffectCompletionContext"),
+    ("NoctraCompat.CompatLanguageAvailability", "Translation.LanguageAvailability"),
+    ("NoctraCompat.CompatTranslationSession", "Translation.TranslationSession"),
     ("NoctraCompat.Compat_IndefiniteSymbolEffectModifier", "SwiftUI._IndefiniteSymbolEffectModifier"),
     ("NoctraCompat.CompatScrollTransitionConfiguration", "SwiftUI.ScrollTransitionConfiguration"),
     ("NoctraCompat.CompatScrollTargetBehaviorContext", "SwiftUI.ScrollTargetBehaviorContext"),
@@ -106,6 +108,7 @@ NAME_FIXUPS = [
     ("_c_onChange2", "onChange"),
     ("_c_onChange0", "onChange"),
     ("NoctraCompat._c_withAnimation", "SwiftUI.withAnimation"),
+    ("(extension in NoctraCompat):SwiftUI.View._c_translationTask", "(extension in _Translation_SwiftUI):SwiftUI.View.translationTask"),
     ("._c_", "."),
     ("(extension in NoctraCompat):SwiftUI.", "(extension in SwiftUI):SwiftUI."),
     ("(extension in NoctraCompat):Foundation.", "(extension in Foundation):Foundation."),
@@ -168,8 +171,10 @@ def canonical_loose(s: str) -> str:
     s = s.replace("(extension in TipKit):", "")
     s = s.replace("(extension in CloudKit):", "")
     s = s.replace("(extension in _Concurrency):", "")
+    s = s.replace("(extension in _Translation_SwiftUI):", "")
+    s = s.replace("(extension in Translation):", "")
     # 忽略协议遵循描述符/见证表末尾的 " in <Module>" 归属模块名
-    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency)$", "", s)
+    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency|Translation|_Translation_SwiftUI)$", "", s)
     s = s.replace("CoreFoundation.CGFloat", "CoreGraphics.CGFloat")
     s = s.replace("CoreFoundation.CGPoint", "CoreGraphics.CGPoint")
     s = s.replace("CoreFoundation.CGSize", "CoreGraphics.CGSize")
