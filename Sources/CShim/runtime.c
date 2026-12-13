@@ -11,6 +11,7 @@
 #include <dispatch/dispatch.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <os/log.h>
+#include <os/lock.h>
 #include <objc/runtime.h>
 #include <objc/message.h>
 
@@ -524,4 +525,328 @@ void compat_cblas_sgemm_ilp64(int Order, int TransA, int TransB, long M, long N,
                               float alpha, const float *A, long lda, const float *B, long ldb,
                               float beta, float *C, long ldc) {
     cblas_sgemm(Order, TransA, TransB, (int)M, (int)N, (int)K, alpha, A, (int)lda, B, (int)ldb, beta, C, (int)ldc);
+}
+
+// ============================================================================
+// Swift 5.5 (iOS 15.0-15.2) libswift_Concurrency.dylib 取消持锁防重入保护层
+// 修复 TaskGroup.cancelAll / Task.cancel 执行取消回调时同步再次触发 Task.cancel
+// 导致的 os_unfair_lock 递归自锁 (_os_unfair_lock_recursive_abort / SIGTRAP)。
+// ============================================================================
+extern void *swift_retain(void *object);
+extern void swift_release(void *object);
+extern void compat_cancellation_handler_thunk(void);
+
+typedef void (*compat_task_cancel_fn)(void *, const void *, const void *, const void *);
+typedef void (*compat_tg_cancelall_fn)(void *, const void *);
+typedef void (*compat_ttg_cancelall_fn)(void *, const void *, const void *, const void *);
+typedef void (*compat_tg_destroy_fn)(void *);
+typedef void *(*compat_add_cancel_handler_fn)(void *, void *);
+typedef void (*compat_remove_cancel_handler_fn)(void *);
+
+static compat_task_cancel_fn g_orig_task_cancel = NULL;
+static compat_tg_cancelall_fn g_orig_tg_cancel_all = NULL;
+static compat_ttg_cancelall_fn g_orig_ttg_cancel_all = NULL;
+static compat_tg_destroy_fn g_orig_tg_destroy = NULL;
+static compat_add_cancel_handler_fn g_orig_add_cancel_handler = NULL;
+static compat_remove_cancel_handler_fn g_orig_remove_cancel_handler = NULL;
+
+static void init_concurrency_syms_once(void *ctx) {
+    (void)ctx;
+    void *h = dlopen("/usr/lib/swift/libswift_Concurrency.dylib", RTLD_LAZY | RTLD_NOLOAD);
+    if (!h) {
+        h = dlopen("/usr/lib/swift/libswift_Concurrency.dylib", RTLD_LAZY);
+    }
+    if (!h) return;
+    g_orig_task_cancel = (compat_task_cancel_fn)dlsym(h, "$sScT6cancelyyF");
+    g_orig_tg_cancel_all = (compat_tg_cancelall_fn)dlsym(h, "$sScG9cancelAllyyF");
+    g_orig_ttg_cancel_all = (compat_ttg_cancelall_fn)dlsym(h, "$sScg9cancelAllyyF");
+    g_orig_tg_destroy = (compat_tg_destroy_fn)dlsym(h, "swift_taskGroup_destroy");
+    g_orig_add_cancel_handler = (compat_add_cancel_handler_fn)dlsym(h, "swift_task_addCancellationHandler");
+    g_orig_remove_cancel_handler = (compat_remove_cancel_handler_fn)dlsym(h, "swift_task_removeCancellationHandler");
+}
+
+static inline void ensure_concurrency_syms(void) {
+    static dispatch_once_t once;
+    dispatch_once_f(&once, NULL, init_concurrency_syms_once);
+}
+
+enum {
+    COMPAT_CANCEL_TASK = 1,
+    COMPAT_CANCEL_TG = 2,
+    COMPAT_CANCEL_TTG = 3
+};
+
+typedef struct {
+    int kind;
+    void *arg0;
+    const void *arg1;
+    const void *arg2;
+    const void *arg3;
+} CompatCancelItem;
+
+#define COMPAT_TLS_INLINE_CAP 64
+
+typedef struct {
+    int managed_depth;
+    int handler_depth;
+    int flushing;
+    void *destroying_group;
+    size_t count;
+    CompatCancelItem inline_items[COMPAT_TLS_INLINE_CAP];
+    CompatCancelItem *overflow;
+    size_t overflow_cap;
+} CompatCancelTLS;
+
+static _Thread_local CompatCancelTLS g_cancel_tls;
+
+static int compat_tls_push(CompatCancelTLS *tls, int kind, void *arg0,
+                           const void *arg1, const void *arg2, const void *arg3) {
+    CompatCancelItem *slot = NULL;
+    if (tls->count < COMPAT_TLS_INLINE_CAP) {
+        slot = &tls->inline_items[tls->count++];
+    } else {
+        size_t oidx = tls->count - COMPAT_TLS_INLINE_CAP;
+        if (oidx >= tls->overflow_cap) {
+            size_t new_cap = tls->overflow_cap ? tls->overflow_cap * 2 : 64;
+            CompatCancelItem *new_buf = (CompatCancelItem *)realloc(
+                tls->overflow, new_cap * sizeof(CompatCancelItem));
+            if (!new_buf) return 0;
+            tls->overflow = new_buf;
+            tls->overflow_cap = new_cap;
+        }
+        slot = &tls->overflow[oidx];
+        tls->count++;
+    }
+    slot->kind = kind;
+    slot->arg0 = arg0;
+    slot->arg1 = arg1;
+    slot->arg2 = arg2;
+    slot->arg3 = arg3;
+    return 1;
+}
+
+static void compat_tls_drain(CompatCancelTLS *tls) {
+    if (tls->count == 0) return;
+    tls->flushing = 1;
+    size_t idx = 0;
+    while (idx < tls->count) {
+        CompatCancelItem item = (idx < COMPAT_TLS_INLINE_CAP)
+            ? tls->inline_items[idx]
+            : tls->overflow[idx - COMPAT_TLS_INLINE_CAP];
+        idx++;
+        if (item.kind == COMPAT_CANCEL_TASK) {
+            if (g_orig_task_cancel) {
+                tls->managed_depth++;
+                g_orig_task_cancel(item.arg0, item.arg1, item.arg2, item.arg3);
+                tls->managed_depth--;
+            }
+            if (item.arg0) swift_release(item.arg0);
+        } else if (item.kind == COMPAT_CANCEL_TG) {
+            if (item.arg0 && item.arg0 == tls->destroying_group) continue;
+            if (g_orig_tg_cancel_all) {
+                tls->managed_depth++;
+                g_orig_tg_cancel_all(item.arg0, item.arg1);
+                tls->managed_depth--;
+            }
+        } else if (item.kind == COMPAT_CANCEL_TTG) {
+            if (item.arg0 && item.arg0 == tls->destroying_group) continue;
+            if (g_orig_ttg_cancel_all) {
+                tls->managed_depth++;
+                g_orig_ttg_cancel_all(item.arg0, item.arg1, item.arg2, item.arg3);
+                tls->managed_depth--;
+            }
+        }
+    }
+    tls->count = 0;
+    if (tls->overflow) {
+        free(tls->overflow);
+        tls->overflow = NULL;
+        tls->overflow_cap = 0;
+    }
+    tls->flushing = 0;
+}
+
+typedef struct {
+    void *task;
+    const void *succ_type;
+    const void *fail_type;
+    const void *fail_wt;
+} CompatAsyncCancelWork;
+
+void compat_concurrency_Task_cancel(void *task, const void *succ_type,
+                                    const void *fail_type, const void *fail_wt);
+
+static void compat_async_cancel_worker(void *ctx) {
+    CompatAsyncCancelWork *w = (CompatAsyncCancelWork *)ctx;
+    if (!w) return;
+    compat_concurrency_Task_cancel(w->task, w->succ_type, w->fail_type, w->fail_wt);
+    if (w->task) swift_release(w->task);
+    free(w);
+}
+
+void compat_concurrency_handler_enter(void) {
+    g_cancel_tls.handler_depth++;
+}
+
+void compat_concurrency_handler_exit(void) {
+    if (g_cancel_tls.handler_depth > 0) {
+        g_cancel_tls.handler_depth--;
+    }
+}
+
+void compat_concurrency_Task_cancel(void *task, const void *succ_type,
+                                    const void *fail_type, const void *fail_wt) {
+    ensure_concurrency_syms();
+    CompatCancelTLS *tls = &g_cancel_tls;
+    if (tls->managed_depth > 0) {
+        if (task) swift_retain(task);
+        if (!compat_tls_push(tls, COMPAT_CANCEL_TASK, task, succ_type, fail_type, fail_wt)) {
+            if (task) swift_release(task);
+        }
+        return;
+    }
+    if (tls->handler_depth > 0) {
+        CompatAsyncCancelWork *w = (CompatAsyncCancelWork *)malloc(sizeof(CompatAsyncCancelWork));
+        if (w) {
+            if (task) swift_retain(task);
+            w->task = task;
+            w->succ_type = succ_type;
+            w->fail_type = fail_type;
+            w->fail_wt = fail_wt;
+            dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                             w, compat_async_cancel_worker);
+        }
+        return;
+    }
+    if (g_orig_task_cancel) {
+        tls->managed_depth++;
+        g_orig_task_cancel(task, succ_type, fail_type, fail_wt);
+        tls->managed_depth--;
+        if (tls->managed_depth == 0 && !tls->flushing) {
+            compat_tls_drain(tls);
+        }
+    }
+}
+
+void compat_concurrency_TaskGroup_cancelAll(void *group, const void *child_result_type) {
+    ensure_concurrency_syms();
+    CompatCancelTLS *tls = &g_cancel_tls;
+    if (tls->managed_depth > 0) {
+        if (group && group == tls->destroying_group) return;
+        compat_tls_push(tls, COMPAT_CANCEL_TG, group, child_result_type, NULL, NULL);
+        return;
+    }
+    if (g_orig_tg_cancel_all) {
+        tls->managed_depth++;
+        g_orig_tg_cancel_all(group, child_result_type);
+        tls->managed_depth--;
+        if (tls->managed_depth == 0 && !tls->flushing) {
+            compat_tls_drain(tls);
+        }
+    }
+}
+
+void compat_concurrency_ThrowingTaskGroup_cancelAll(void *group, const void *child_result_type,
+                                                     const void *fail_type, const void *fail_wt) {
+    ensure_concurrency_syms();
+    CompatCancelTLS *tls = &g_cancel_tls;
+    if (tls->managed_depth > 0) {
+        if (group && group == tls->destroying_group) return;
+        compat_tls_push(tls, COMPAT_CANCEL_TTG, group, child_result_type, fail_type, fail_wt);
+        return;
+    }
+    if (g_orig_ttg_cancel_all) {
+        tls->managed_depth++;
+        g_orig_ttg_cancel_all(group, child_result_type, fail_type, fail_wt);
+        tls->managed_depth--;
+        if (tls->managed_depth == 0 && !tls->flushing) {
+            compat_tls_drain(tls);
+        }
+    }
+}
+
+void compat_concurrency_taskGroup_destroy(void *group) {
+    ensure_concurrency_syms();
+    CompatCancelTLS *tls = &g_cancel_tls;
+    if (g_orig_tg_destroy) {
+        void *prev_destroying = tls->destroying_group;
+        tls->destroying_group = group;
+        tls->managed_depth++;
+        g_orig_tg_destroy(group);
+        tls->managed_depth--;
+        tls->destroying_group = prev_destroying;
+        if (tls->managed_depth == 0 && !tls->flushing) {
+            compat_tls_drain(tls);
+        }
+    }
+}
+
+// 第二层保护: 拦截 _swift_task_addCancellationHandler / removeCancellationHandler
+typedef struct CompatCancelHandlerNode {
+    void *real_fn;                          // +0  (ASM thunk 通过 x20 读取)
+    void *real_ctx;                         // +8  (ASM thunk 通过 x20 读取)
+    void *record;                           // +16
+    struct CompatCancelHandlerNode *next;   // +24
+} CompatCancelHandlerNode;
+
+#define COMPAT_CANCEL_MAP_BUCKETS 1024
+static os_unfair_lock g_cancel_map_lock = OS_UNFAIR_LOCK_INIT;
+static CompatCancelHandlerNode *g_cancel_map[COMPAT_CANCEL_MAP_BUCKETS];
+
+static inline size_t compat_ptr_hash(const void *p) {
+    uintptr_t v = (uintptr_t)p;
+    v ^= v >> 16;
+    v *= 0x9e3779b97f4a7c15ULL;
+    return (size_t)((v >> 32) ^ v) & (COMPAT_CANCEL_MAP_BUCKETS - 1);
+}
+
+void *compat_concurrency_addCancellationHandler(void *real_fn, void *real_ctx) {
+    ensure_concurrency_syms();
+    if (!g_orig_add_cancel_handler) return NULL;
+    CompatCancelHandlerNode *node = (CompatCancelHandlerNode *)malloc(sizeof(CompatCancelHandlerNode));
+    if (!node) {
+        return g_orig_add_cancel_handler(real_fn, real_ctx);
+    }
+    node->real_fn = real_fn;
+    node->real_ctx = real_ctx;
+    node->record = NULL;
+    node->next = NULL;
+
+    // 在无锁状态注册，若任务已取消则会同步经 thunk 进入 handler_enter/exit
+    void *rec = g_orig_add_cancel_handler((void *)&compat_cancellation_handler_thunk, node);
+    if (!rec) {
+        free(node);
+        return NULL;
+    }
+
+    os_unfair_lock_lock(&g_cancel_map_lock);
+    node->record = rec;
+    size_t b = compat_ptr_hash(rec);
+    node->next = g_cancel_map[b];
+    g_cancel_map[b] = node;
+    os_unfair_lock_unlock(&g_cancel_map_lock);
+    return rec;
+}
+
+void compat_concurrency_removeCancellationHandler(void *rec) {
+    ensure_concurrency_syms();
+    CompatCancelHandlerNode *found = NULL;
+    if (rec != NULL) {
+        os_unfair_lock_lock(&g_cancel_map_lock);
+        size_t b = compat_ptr_hash(rec);
+        CompatCancelHandlerNode **pp = &g_cancel_map[b];
+        while (*pp) {
+            if ((*pp)->record == rec) {
+                found = *pp;
+                *pp = found->next;
+                break;
+            }
+            pp = &(*pp)->next;
+        }
+        os_unfair_lock_unlock(&g_cancel_map_lock);
+    }
+    if (g_orig_remove_cancel_handler) {
+        g_orig_remove_cancel_handler(rec);
+    }
+    if (found) free(found);
 }

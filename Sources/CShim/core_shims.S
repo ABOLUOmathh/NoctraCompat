@@ -515,3 +515,37 @@ DEF_OBJC_RR_REG 25
 DEF_OBJC_RR_REG 26
 DEF_OBJC_RR_REG 27
 DEF_OBJC_RR_REG 28
+
+.section __TEXT,__text,regular,pure_instructions
+.p2align 2
+
+// ============================================================================
+// iOS 15.0-15.2 Swift 5.5 Concurrency 取消防重入保护层
+// ============================================================================
+.globl _compat_cancellation_handler_thunk
+.p2align 2
+_compat_cancellation_handler_thunk:
+    cbz     x20, L_compat_cancel_thunk_ret
+    stp     x19, x21, [sp, #-48]!
+    stp     x20, xzr, [sp, #16]
+    stp     x29, x30, [sp, #32]
+    add     x29, sp, #32
+    ldp     x19, x21, [x20]
+    bl      _compat_concurrency_handler_enter
+    cbz     x19, L_compat_cancel_thunk_exit
+    mov     x20, x21
+    blr     x19
+L_compat_cancel_thunk_exit:
+    bl      _compat_concurrency_handler_exit
+    ldp     x29, x30, [sp, #32]
+    ldr     x20, [sp, #16]
+    ldp     x19, x21, [sp], #48
+L_compat_cancel_thunk_ret:
+    ret
+
+TAIL_FWD _$sScT6cancelyyF, _compat_concurrency_Task_cancel
+TAIL_FWD _$sScG9cancelAllyyF, _compat_concurrency_TaskGroup_cancelAll
+TAIL_FWD _$sScg9cancelAllyyF, _compat_concurrency_ThrowingTaskGroup_cancelAll
+TAIL_FWD _swift_taskGroup_destroy, _compat_concurrency_taskGroup_destroy
+TAIL_FWD _swift_task_addCancellationHandler, _compat_concurrency_addCancellationHandler
+TAIL_FWD _swift_task_removeCancellationHandler, _compat_concurrency_removeCancellationHandler
