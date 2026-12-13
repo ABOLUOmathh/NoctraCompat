@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import NaturalLanguage
+import UIKit
 
 // ============================================================================
 // Apple Translation.framework & _Translation_SwiftUI (iOS 18.0+) iOS 16+ 兼容层
@@ -25,30 +26,31 @@ public enum CompatTranslationError: LocalizedError, Sendable {
 }
 
 private let _compatSupportedCodes: [String] = [
-    "en", "zh-Hans", "zh-Hant", "ja", "ko", "fr", "de", "it", "es", "pt", "ru", "ar"
+    "en", "zh-Hans", "zh-Hant", "ja", "ko",
+    "fr", "de", "it", "es", "pt", "ru", "ar",
+    "th", "vi", "id", "ms", "hi", "tr", "nl", "pl",
+    "uk", "sv", "da", "fi", "nb", "cs", "el", "he"
 ]
 
 private func _compatCanonicalLanguageCode(_ lang: Locale.Language) -> String {
     let raw = lang.minimalIdentifier.replacingOccurrences(of: "_", with: "-").lowercased()
     let base = (lang.languageCode?.identifier ?? raw).lowercased()
-    if base == "zh" || raw.hasPrefix("zh-") {
-        if raw.contains("hant") || raw.contains("-tw") || raw.contains("-hk") || raw.contains("-mo") {
+    if base == "zh" || base == "yue" || raw.hasPrefix("zh-") || raw.hasPrefix("yue-") {
+        if base == "yue" || raw.hasPrefix("yue-") || raw.contains("hant") || raw.contains("-tw") || raw.contains("-hk") || raw.contains("-mo") {
             return "zh-Hant"
         }
         return "zh-Hans"
     }
     switch base {
-    case "en": return "en"
-    case "ja": return "ja"
-    case "ko": return "ko"
-    case "fr": return "fr"
-    case "de": return "de"
-    case "it": return "it"
-    case "es": return "es"
-    case "pt": return "pt"
-    case "ru": return "ru"
-    case "ar": return "ar"
-    default: return base.isEmpty ? raw : base
+    case "iw", "he": return "he"
+    case "in", "id": return "id"
+    case "no", "nb": return "nb"
+    case "en", "ja", "ko", "fr", "de", "it", "es", "pt", "ru", "ar",
+         "th", "vi", "ms", "hi", "tr", "nl", "pl", "uk", "sv", "da",
+         "fi", "cs", "el":
+        return base
+    default:
+        return base.isEmpty ? raw : base
     }
 }
 
@@ -56,20 +58,11 @@ private func _compatLanguageFromNLLanguage(_ nl: NLLanguage) -> Locale.Language?
     switch nl {
     case .simplifiedChinese: return Locale.Language(identifier: "zh-Hans")
     case .traditionalChinese: return Locale.Language(identifier: "zh-Hant")
-    case .english: return Locale.Language(identifier: "en")
-    case .japanese: return Locale.Language(identifier: "ja")
-    case .korean: return Locale.Language(identifier: "ko")
-    case .french: return Locale.Language(identifier: "fr")
-    case .german: return Locale.Language(identifier: "de")
-    case .italian: return Locale.Language(identifier: "it")
-    case .spanish: return Locale.Language(identifier: "es")
-    case .portuguese: return Locale.Language(identifier: "pt")
-    case .russian: return Locale.Language(identifier: "ru")
-    case .arabic: return Locale.Language(identifier: "ar")
     default:
         let id = nl.rawValue
         guard id != NLLanguage.undetermined.rawValue, !id.isEmpty else { return nil }
-        return Locale.Language(identifier: id)
+        let canon = _compatCanonicalLanguageCode(Locale.Language(identifier: id))
+        return Locale.Language(identifier: canon.isEmpty ? id : canon)
     }
 }
 
@@ -124,7 +117,10 @@ open class CompatLanguageAvailability: @unchecked Sendable {
 
     open var supportedLanguages: [Locale.Language] {
         get async {
-            _compatSupportedCodes.map { Locale.Language(identifier: $0) }
+            Task.detached(priority: .utility) {
+                await CompatTranslationEngine.shared.prewarm()
+            }
+            return _compatSupportedCodes.map { Locale.Language(identifier: $0) }
         }
     }
 
@@ -237,6 +233,9 @@ public struct _CompatTranslationTaskModifier: ViewModifier {
     public func body(content: Content) -> some View {
         content.task(id: configuration) {
             guard let cfg = configuration else { return }
+            Task.detached(priority: .utility) {
+                await CompatTranslationEngine.shared.prewarm()
+            }
             let session = CompatTranslationSession(source: cfg.source, target: cfg.target)
             await actionBox.action(session)
         }
@@ -276,9 +275,21 @@ private func _compatBingLangCode(_ canon: String?) -> String {
     switch c {
     case "zh-Hans": return "zh-Hans"
     case "zh-Hant": return "zh-Hant"
-    case "nb": return "no"
+    case "nb", "no": return "nb"
+    case "he", "iw": return "he"
     default: return c
     }
+}
+
+private func _compatUnescapeHTML(_ text: String) -> String {
+    var out = text
+    out = out.replacingOccurrences(of: "&quot;", with: "\"")
+    out = out.replacingOccurrences(of: "&#39;", with: "'")
+    out = out.replacingOccurrences(of: "&apos;", with: "'")
+    out = out.replacingOccurrences(of: "&lt;", with: "<")
+    out = out.replacingOccurrences(of: "&gt;", with: ">")
+    out = out.replacingOccurrences(of: "&amp;", with: "&")
+    return out
 }
 
 private func _compatGoogleLangCode(_ canon: String?) -> String {
@@ -487,6 +498,18 @@ private actor CompatTranslationEngine {
             inFlightTranslations.removeValue(forKey: key)
             throw error
         }
+    }
+
+    func prewarm() async {
+        let cfg = loadUserConfigIfNeeded()
+        let providers = orderedProviders(config: cfg)
+        guard let first = providers.first, first == "bing_cn" || first == "bing" else {
+            return
+        }
+        if let tok = bingToken, tok.expiresAt.timeIntervalSinceNow > 300 {
+            return
+        }
+        _ = try? await getBingToken(forceRefresh: false)
     }
 
     private func recordSuccess(_ provider: String) {
@@ -788,7 +811,7 @@ private actor CompatTranslationEngine {
               let translated = rd["translatedText"] as? String else {
             throw CompatTranslationError.allProvidersFailed("mymemory failed")
         }
-        return (translated, detectedLocal)
+        return (_compatUnescapeHTML(translated), detectedLocal)
     }
 
     // ------------------------------------------------------------------------
@@ -850,5 +873,47 @@ private actor CompatTranslationEngine {
             throw CompatTranslationError.allProvidersFailed("deeplx failed")
         }
         return (out, srcCode)
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 5. 拦截系统“打开系统翻译 App 设置”跳转，提示由 iOS 16 兼容引擎自动翻译
+// ----------------------------------------------------------------------------
+@MainActor
+private final class CompatTranslateAlertState {
+    static var lastUptime: TimeInterval = 0
+}
+
+@_cdecl("ios16compat_present_translation_settings_alert")
+public func ios16compat_present_translation_settings_alert() {
+    Task { @MainActor in
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - CompatTranslateAlertState.lastUptime < 1.0 {
+            return
+        }
+        CompatTranslateAlertState.lastUptime = now
+
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first(where: { $0.activationState == .foregroundActive })
+            ?? scenes.first(where: { $0.activationState == .foregroundInactive })
+            ?? scenes.first
+        guard let scene = activeScene else { return }
+
+        let win = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first
+        guard var topVC = win?.rootViewController else { return }
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+        if topVC is UIAlertController {
+            return
+        }
+
+        let alert = UIAlertController(
+            title: "iOS 16 兼容翻译引擎已就绪",
+            message: "当前已自动接管系统字幕翻译接口（支持 28 种语言、多引擎容灾实时翻译），无需前往系统「翻译」App 下载离线语言包。\n\n如需自定义翻译源，可在应用「文件」目录放置 CompatTranslation.json。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
+        topVC.present(alert, animated: true, completion: nil)
     }
 }

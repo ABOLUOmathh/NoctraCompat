@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <dlfcn.h>
@@ -177,6 +178,51 @@ static id compat_edr_hlg_ambient(id self, SEL _cmd, id ambientData) {
     return ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("HLGMetadata"));
 }
 
+extern void ios16compat_present_translation_settings_alert(void);
+
+static IMP g_orig_app_open_url_opts = NULL;
+static IMP g_orig_app_open_url = NULL;
+
+static int compat_is_translate_prefs_url(id url) {
+    if (!url) return 0;
+    id absStr = ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString"));
+    if (!absStr) return 0;
+    const char *cstr = ((const char *(*)(id, SEL))objc_msgSend)(absStr, sel_registerName("UTF8String"));
+    if (!cstr) return 0;
+    if (strncasecmp(cstr, "app-prefs:root=translate", 24) == 0 ||
+        strncasecmp(cstr, "prefs:root=translate", 20) == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+static void compat_app_open_url_opts(id self, SEL _cmd, id url, id options, void *completionHandler) {
+    if (compat_is_translate_prefs_url(url)) {
+        ios16compat_present_translation_settings_alert();
+        if (completionHandler) {
+            struct compat_block_literal *blk = (struct compat_block_literal *)completionHandler;
+            if (blk->invoke) {
+                ((void (*)(void *, signed char))blk->invoke)(completionHandler, 1);
+            }
+        }
+        return;
+    }
+    if (g_orig_app_open_url_opts) {
+        ((void (*)(id, SEL, id, id, void *))g_orig_app_open_url_opts)(self, _cmd, url, options, completionHandler);
+    }
+}
+
+static signed char compat_app_open_url(id self, SEL _cmd, id url) {
+    if (compat_is_translate_prefs_url(url)) {
+        ios16compat_present_translation_settings_alert();
+        return 1;
+    }
+    if (g_orig_app_open_url) {
+        return ((signed char (*)(id, SEL, id))g_orig_app_open_url)(self, _cmd, url);
+    }
+    return 0;
+}
+
 static void compat_install_objc_selectors(void) {
     Class tcCls = objc_getClass("UITraitCollection");
     if (tcCls) {
@@ -253,6 +299,21 @@ static void compat_install_objc_selectors(void) {
     Class edrCls = objc_getClass("CAEDRMetadata");
     if (edrCls) {
         class_addMethod(object_getClass((id)edrCls), sel_registerName("HLGMetadataWithAmbientViewingEnvironment:"), (IMP)compat_edr_hlg_ambient, "@@:@");
+    }
+    Class wsCls = objc_getClass("UIWindowScene");
+    if (wsCls) {
+        class_addMethod(wsCls, sel_registerName("isInteractivelyResizing"), (IMP)compat_ret_no, "c@:");
+    }
+    Class appCls = objc_getClass("UIApplication");
+    if (appCls) {
+        Method m1 = class_getInstanceMethod(appCls, sel_registerName("openURL:options:completionHandler:"));
+        if (m1 && !g_orig_app_open_url_opts) {
+            g_orig_app_open_url_opts = method_setImplementation(m1, (IMP)compat_app_open_url_opts);
+        }
+        Method m2 = class_getInstanceMethod(appCls, sel_registerName("openURL:"));
+        if (m2 && !g_orig_app_open_url) {
+            g_orig_app_open_url = method_setImplementation(m2, (IMP)compat_app_open_url);
+        }
     }
 }
 

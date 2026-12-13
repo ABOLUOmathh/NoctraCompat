@@ -438,6 +438,9 @@ public class CompatCKSyncEngine {
                 zoneError = ckErr
                 await configuration.delegate.handleEvent(.didFetchRecordZoneChanges(.init(error: zoneError)), syncEngine: self)
                 throw ckErr
+            } catch {
+                await configuration.delegate.handleEvent(.didFetchRecordZoneChanges(.init(error: nil)), syncEngine: self)
+                throw error
             }
         }
 
