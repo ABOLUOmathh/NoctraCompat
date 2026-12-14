@@ -11,11 +11,11 @@ from pathlib import Path
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
     ("NoctraCompat.CompatUITraitPreferredContentSizeCategory", "UIKit.UITraitPreferredContentSizeCategory"),
+    ("NoctraCompat.CompatDisplayRepresentationImageDisplayStyle", "AppIntents.DisplayRepresentation.Image.DisplayStyle"),
     ("NoctraCompat.CompatViewAlignedScrollTargetBehavior", "SwiftUI.ViewAlignedScrollTargetBehavior"),
     ("NoctraCompat.CompatUIContentUnavailableConfiguration", "UIKit.UIContentUnavailableConfiguration"),
     ("NoctraCompat.CompatUISymbolEffectCompletionContext", "UIKit.UISymbolEffectCompletionContext"),
-    ("NoctraCompat.CompatLanguageAvailability", "Translation.LanguageAvailability"),
-    ("NoctraCompat.CompatTranslationSession", "Translation.TranslationSession"),
+    ("NoctraCompat.CompatContainerBackgroundPlacement", "SwiftUI.ContainerBackgroundPlacement"),
     ("NoctraCompat.Compat_IndefiniteSymbolEffectModifier", "SwiftUI._IndefiniteSymbolEffectModifier"),
     ("NoctraCompat.CompatScrollTransitionConfiguration", "SwiftUI.ScrollTransitionConfiguration"),
     ("NoctraCompat.CompatScrollTargetBehaviorContext", "SwiftUI.ScrollTargetBehaviorContext"),
@@ -23,6 +23,8 @@ TYPE_MAP = [
     ("NoctraCompat.CompatAnimationCompletionCriteria", "SwiftUI.AnimationCompletionCriteria"),
     ("NoctraCompat.CompatContentTransitionSymbolEffect", "Symbols.ContentTransitionSymbolEffect"),
     ("NoctraCompat.CompatUITraitAccessibilityContrast", "UIKit.UITraitAccessibilityContrast"),
+    ("NoctraCompat.CompatAppIntentTimelineProvider", "WidgetKit.AppIntentTimelineProvider"),
+    ("NoctraCompat.CompatWidgetConfigurationIntent", "AppIntents.WidgetConfigurationIntent"),
     ("NoctraCompat.CompatUITraitUserInterfaceStyle", "UIKit.UITraitUserInterfaceStyle"),
     ("NoctraCompat.CompatUITraitChangeRegistration", "__C.UITraitChangeRegistration"),
     ("NoctraCompat.CompatTipUIPopoverViewController", "TipKit.TipUIPopoverViewController"),
@@ -30,6 +32,9 @@ TYPE_MAP = [
     ("NoctraCompat.Compat_TextRendererViewModifier", "SwiftUI._TextRendererViewModifier"),
     ("NoctraCompat.CompatUITraitHorizontalSizeClass", "UIKit.UITraitHorizontalSizeClass"),
     ("NoctraCompat.CompatSymbolEffectConfiguration", "Symbols.SymbolEffectConfiguration"),
+    ("NoctraCompat.CompatAppIntentRecommendation", "WidgetKit.AppIntentRecommendation"),
+    ("NoctraCompat.CompatUIContentUnavailableView", "__C.UIContentUnavailableView"),
+    ("NoctraCompat.CompatAppIntentConfiguration", "WidgetKit.AppIntentConfiguration"),
     ("NoctraCompat.CompatUITraitSceneCaptureState", "UIKit.UITraitSceneCaptureState"),
     ("NoctraCompat.CompatContentUnavailableView", "SwiftUI.ContentUnavailableView"),
     ("NoctraCompat.CompatPlaceholderContentView", "SwiftUI.PlaceholderContentView"),
@@ -47,9 +52,12 @@ TYPE_MAP = [
     ("NoctraCompat.Compat_GeometryGroupEffect", "SwiftUI._GeometryGroupEffect"),
     ("NoctraCompat.CompatDiscreteSymbolEffect", "Symbols.DiscreteSymbolEffect"),
     ("NoctraCompat.CompatCKSyncEngineDelegate", "CloudKit.CKSyncEngineDelegate"),
+    ("NoctraCompat.CompatLanguageAvailability", "Translation.LanguageAvailability"),
+    ("NoctraCompat.CompatAudioPlaybackIntent", "AppIntents.AudioPlaybackIntent"),
     ("NoctraCompat.CompatReplaceSymbolEffect", "Symbols.ReplaceSymbolEffect"),
     ("NoctraCompat.CompatSymbolEffectOptions", "Symbols.SymbolEffectOptions"),
     ("NoctraCompat.CompatUITraitDisplayScale", "UIKit.UITraitDisplayScale"),
+    ("NoctraCompat.CompatTranslationSession", "Translation.TranslationSession"),
     ("NoctraCompat.CompatBounceSymbolEffect", "Symbols.BounceSymbolEffect"),
     ("NoctraCompat.CompatPulseSymbolEffect", "Symbols.PulseSymbolEffect"),
     ("NoctraCompat.CompatEmptyVisualEffect", "SwiftUI.EmptyVisualEffect"),
@@ -105,6 +113,8 @@ NAME_FIXUPS = [
     ("_c_string:", "string:"),
     ("_c_count:", "count:"),
     ("_c_title:", "title:"),
+    ("_c_intent:", "intent:"),
+    ("_c_named:", "named:"),
     ("_c_onChange2", "onChange"),
     ("_c_onChange0", "onChange"),
     ("NoctraCompat._c_withAnimation", "SwiftUI.withAnimation"),
@@ -113,6 +123,8 @@ NAME_FIXUPS = [
     ("(extension in NoctraCompat):SwiftUI.", "(extension in SwiftUI):SwiftUI."),
     ("(extension in NoctraCompat):Foundation.", "(extension in Foundation):Foundation."),
     ("(extension in NoctraCompat):CoreTransferable.", "(extension in CoreTransferable):CoreTransferable."),
+    ("(extension in NoctraCompat):AppIntents.", "(extension in AppIntents):AppIntents."),
+    ("(extension in NoctraCompat):WidgetKit.", "(extension in WidgetKit):WidgetKit."),
     ("(extension in NoctraCompat):__C.NSURLSessionConfiguration.", "(extension in Network):__C.NSURLSessionConfiguration."),
     ("(extension in NoctraCompat):__C.UIPresentationController.", "(extension in UIKit):__C.UIPresentationController."),
     ("(extension in NoctraCompat):__C.UITraitCollection.", "(extension in UIKit):__C.UITraitCollection."),
@@ -173,8 +185,12 @@ def canonical_loose(s: str) -> str:
     s = s.replace("(extension in _Concurrency):", "")
     s = s.replace("(extension in _Translation_SwiftUI):", "")
     s = s.replace("(extension in Translation):", "")
+    s = s.replace("(extension in WidgetKit):", "")
+    s = s.replace("(extension in AppIntents):", "")
+    s = s.replace("(extension in _AppIntents_SwiftUI):", "")
+    s = s.replace("(extension in Vision):", "")
     # 忽略协议遵循描述符/见证表末尾的 " in <Module>" 归属模块名
-    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency|Translation|_Translation_SwiftUI)$", "", s)
+    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency|Translation|_Translation_SwiftUI|WidgetKit|AppIntents|_AppIntents_SwiftUI|Vision)$", "", s)
     s = s.replace("CoreFoundation.CGFloat", "CoreGraphics.CGFloat")
     s = s.replace("CoreFoundation.CGPoint", "CoreGraphics.CGPoint")
     s = s.replace("CoreFoundation.CGSize", "CoreGraphics.CGSize")

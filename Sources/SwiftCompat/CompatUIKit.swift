@@ -370,7 +370,7 @@ public struct CompatUIContentUnavailableConfiguration: UIContentConfiguration {
     }
 
     public func makeContentView() -> any UIView & UIContentView {
-        CompatContentUnavailableUIKitView(configuration: self)
+        CompatUIContentUnavailableView(configuration: self)
     }
 
     public func updated(for state: any UIConfigurationState) -> CompatUIContentUnavailableConfiguration {
@@ -378,8 +378,8 @@ public struct CompatUIContentUnavailableConfiguration: UIContentConfiguration {
     }
 }
 
-private final class CompatContentUnavailableUIKitView: UIView, UIContentView {
-    var configuration: any UIContentConfiguration {
+public final class CompatUIContentUnavailableView: UIView, UIContentView {
+    public var configuration: any UIContentConfiguration {
         didSet { apply() }
     }
 
@@ -388,8 +388,9 @@ private final class CompatContentUnavailableUIKitView: UIView, UIContentView {
     private let imageView = UIImageView()
     private let label = UILabel()
     private let button = UIButton(type: .system)
+    private var installedAction: UIAction?
 
-    init(configuration: CompatUIContentUnavailableConfiguration) {
+    public init(configuration: CompatUIContentUnavailableConfiguration) {
         self.configuration = configuration
         super.init(frame: .zero)
         backgroundColor = .clear
@@ -432,10 +433,15 @@ private final class CompatContentUnavailableUIKitView: UIView, UIContentView {
         imageView.isHidden = (cfg.image == nil)
         label.text = cfg.text
         label.isHidden = (cfg.text == nil || cfg.text?.isEmpty == true)
+        if let old = installedAction {
+            button.removeAction(old, for: .touchUpInside)
+            installedAction = nil
+        }
         if let action = cfg.buttonProperties.primaryAction {
             button.isHidden = false
             button.configuration = cfg.button
             button.addAction(action, for: .touchUpInside)
+            installedAction = action
         } else if cfg.button.title != nil {
             button.isHidden = false
             button.configuration = cfg.button

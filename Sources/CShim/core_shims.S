@@ -239,10 +239,32 @@ _$sSd7SwiftUI10AnimatableAAMc:
     .long (_g_double_animatable_wt - .)
     .long 0x00000008
 
+.section __DATA,__data
+.p2align 3
+_compat_intent_result_mp_ptr:
+    .quad _$s10AppIntents12IntentResultMp
+_compat_never_mn_ptr:
+    .quad _$ss5NeverOMn
+
+.globl _g_never_intent_result_wt
+.p2align 3
+_g_never_intent_result_wt:
+    .space 128, 0
+
+.section __TEXT,__const
+.p2align 2
+.globl _$ss5NeverO10AppIntents12IntentResultACMc
+_$ss5NeverO10AppIntents12IntentResultACMc:
+    .long (_compat_intent_result_mp_ptr - .) + 1
+    .long (_compat_never_mn_ptr - .)
+    .long (_g_never_intent_result_wt - .)
+    .long 0x00000008
+
 .section __TEXT,__swift5_proto,regular,no_dead_strip
 .p2align 2
     .long _$s12CoreGraphics7CGFloatV7SwiftUI10AnimatableADMc - .
     .long _$sSd7SwiftUI10AnimatableAAMc - .
+    .long _$ss5NeverO10AppIntents12IntentResultACMc - .
 
 // ============================================================================
 // 7. _Concurrency Job / ExecutorJob / UnownedJob 1-word 零拷贝转换 (x0 -> x0)

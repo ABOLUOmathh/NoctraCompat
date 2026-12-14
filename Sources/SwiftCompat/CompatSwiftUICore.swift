@@ -649,4 +649,24 @@ extension View {
             alignment: alignment
         )
     }
+
+    public func _c_containerBackground<V: View>(
+        for container: CompatContainerBackgroundPlacement,
+        alignment: Alignment = .center,
+        @ViewBuilder content: () -> V
+    ) -> some View {
+        self.background(alignment: alignment, content: content)
+    }
+
+    public func _c_containerBackground<S: ShapeStyle>(
+        _ style: S,
+        for container: CompatContainerBackgroundPlacement
+    ) -> some View {
+        self.background(style)
+    }
+}
+
+public struct CompatContainerBackgroundPlacement: Equatable, Hashable, Sendable {
+    public init() {}
+    public static var widget: CompatContainerBackgroundPlacement { CompatContainerBackgroundPlacement() }
 }

@@ -103,6 +103,9 @@ const void *g_arraybuf_anyobject_meta = NULL;
 
 extern const void *ios16compat_cuc_witness_table(void);
 extern void ios16compat_prewarm_dblanim_wt(void);
+extern const void *ios16compat_prewarm_never_intent_result_wt(void);
+extern const char _compat_never_intent_result_mc __asm__("_$ss5NeverO10AppIntents12IntentResultACMc");
+extern void *g_never_intent_result_wt[16];
 
 __attribute__((used, aligned(8)))
 void *_compat_gge_wp_storage[16] __asm__("_$s7SwiftUI20_GeometryGroupEffectVAA12ViewModifierAAWP");
@@ -182,6 +185,56 @@ extern void ios16compat_present_translation_settings_alert(void);
 
 static IMP g_orig_app_open_url_opts = NULL;
 static IMP g_orig_app_open_url = NULL;
+static IMP g_orig_vn_perform_requests = NULL;
+
+static signed char compat_vn_perform_requests(id self, SEL _cmd, id requests, id *error) {
+    Class maskReqCls = objc_getClass("VNGenerateForegroundInstanceMaskRequest");
+    if (maskReqCls && requests) {
+        unsigned long cnt = ((unsigned long (*)(id, SEL))objc_msgSend)(requests, sel_registerName("count"));
+        int hasMask = 0;
+        for (unsigned long i = 0; i < cnt; i++) {
+            id req = ((id (*)(id, SEL, unsigned long))objc_msgSend)(requests, sel_registerName("objectAtIndex:"), i);
+            if (((signed char (*)(id, SEL, Class))objc_msgSend)(req, sel_registerName("isKindOfClass:"), maskReqCls)) {
+                hasMask = 1;
+                break;
+            }
+        }
+        if (hasMask) {
+            Class mutArrCls = objc_getClass("NSMutableArray");
+            id filtered = ((id (*)(id, SEL, unsigned long))objc_msgSend)((id)mutArrCls, sel_registerName("arrayWithCapacity:"), cnt);
+            for (unsigned long i = 0; i < cnt; i++) {
+                id req = ((id (*)(id, SEL, unsigned long))objc_msgSend)(requests, sel_registerName("objectAtIndex:"), i);
+                if (!((signed char (*)(id, SEL, Class))objc_msgSend)(req, sel_registerName("isKindOfClass:"), maskReqCls)) {
+                    ((void (*)(id, SEL, id))objc_msgSend)(filtered, sel_registerName("addObject:"), req);
+                }
+            }
+            unsigned long rem = ((unsigned long (*)(id, SEL))objc_msgSend)(filtered, sel_registerName("count"));
+            if (rem == 0) {
+                if (error) {
+                    Class errCls = objc_getClass("NSError");
+                    if (errCls) {
+                        *error = ((id (*)(id, SEL, id, long, id))objc_msgSend)(
+                            (id)errCls,
+                            sel_registerName("errorWithDomain:code:userInfo:"),
+                            (id)CFSTR("VNErrorDomain"),
+                            9L,
+                            nil
+                        );
+                    }
+                }
+                return 0;
+            }
+            if (g_orig_vn_perform_requests) {
+                return ((signed char (*)(id, SEL, id, id *))g_orig_vn_perform_requests)(self, _cmd, filtered, error);
+            }
+            return 0;
+        }
+    }
+    if (g_orig_vn_perform_requests) {
+        return ((signed char (*)(id, SEL, id, id *))g_orig_vn_perform_requests)(self, _cmd, requests, error);
+    }
+    return 0;
+}
 
 static int compat_is_translate_prefs_url(id url) {
     if (!url) return 0;
@@ -315,6 +368,13 @@ static void compat_install_objc_selectors(void) {
             g_orig_app_open_url = method_setImplementation(m2, (IMP)compat_app_open_url);
         }
     }
+    Class vnCls = objc_getClass("VNImageRequestHandler");
+    if (vnCls) {
+        Method mvn = class_getInstanceMethod(vnCls, sel_registerName("performRequests:error:"));
+        if (mvn && !g_orig_vn_perform_requests) {
+            g_orig_vn_perform_requests = method_setImplementation(mvn, (IMP)compat_vn_perform_requests);
+        }
+    }
 }
 
 // iOS 16.0 (20A362) 缺失的 CoreMedia 常量（头文件标 ios(16.0)，实际 16.1 起导出）
@@ -358,6 +418,11 @@ static void compat_init_swift_metadata(void) {
         g_cgfloat_animatable_wt[0] = (void *)&_compat_cgfloat_anim_mc;
         memcpy(g_double_animatable_wt, awt, sizeof(g_double_animatable_wt));
         g_double_animatable_wt[0] = (void *)&_compat_double_anim_mc;
+    }
+    const void *nir_wt = ios16compat_prewarm_never_intent_result_wt();
+    if (nir_wt) {
+        memcpy(g_never_intent_result_wt, nir_wt, sizeof(g_never_intent_result_wt));
+        g_never_intent_result_wt[0] = (void *)&_compat_never_intent_result_mc;
     }
 }
 

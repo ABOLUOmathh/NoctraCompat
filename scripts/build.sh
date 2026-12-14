@@ -30,6 +30,8 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatTipKit.swift"
   "$ROOT/Sources/SwiftCompat/CompatCloudKit.swift"
   "$ROOT/Sources/SwiftCompat/CompatTranslation.swift"
+  "$ROOT/Sources/SwiftCompat/CompatVision.swift"
+  "$ROOT/Sources/SwiftCompat/CompatAppIntentsWidget.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
@@ -81,7 +83,10 @@ xcrun --sdk iphoneos swiftc \
   -framework CoreTransferable \
   -framework CoreGraphics \
   -framework CloudKit \
-  -framework NaturalLanguage
+  -framework NaturalLanguage \
+  -framework Vision \
+  -framework WidgetKit \
+  -framework AppIntents
 
 echo "==> [5/5] 完整性自检 (校验全量目标符号 + 动态库依赖 + @frozen SDK 核查)"
 otool -L "$BUILD/libiOS16Compat.dylib"
@@ -90,8 +95,8 @@ otool -L "$BUILD/libiOS16Compat.dylib"
 python3 - "$SDK" << 'PYFROZEN' || true
 import pathlib, re, sys
 sdk = pathlib.Path(sys.argv[1])
-targets = ["_TextRendererViewModifier", "_IndefiniteSymbolEffectModifier", "LazyState", "MoveKeyframe", "PagingScrollTargetBehavior", "UIContentUnavailableConfiguration", "UITraitOverrides", "SymbolEffectConfiguration", "CKSyncEngine", "TipUIPopoverViewController", "TranslationSession", "LanguageAvailability", "translationTask"]
-for fw in ["SwiftUI", "SwiftUICore", "UIKit", "Symbols", "CloudKit", "TipKit", "Translation", "_Translation_SwiftUI"]:
+targets = ["_TextRendererViewModifier", "_IndefiniteSymbolEffectModifier", "LazyState", "MoveKeyframe", "PagingScrollTargetBehavior", "UIContentUnavailableConfiguration", "UITraitOverrides", "SymbolEffectConfiguration", "CKSyncEngine", "TipUIPopoverViewController", "TranslationSession", "LanguageAvailability", "translationTask", "AppIntentConfiguration", "ContainerBackgroundPlacement"]
+for fw in ["SwiftUI", "SwiftUICore", "UIKit", "Symbols", "CloudKit", "TipKit", "Translation", "_Translation_SwiftUI", "WidgetKit", "AppIntents"]:
     for p in (sdk / "System/Library/Frameworks" / f"{fw}.framework").rglob("arm64-apple-ios.swiftinterface"):
         txt = p.read_text(encoding="utf-8", errors="ignore")
         for t in targets:
