@@ -142,6 +142,36 @@ struct compat_block_literal {
     void *descriptor;
 };
 
+extern void *ios16compat_mutable_traits_create(const void *base);
+extern void *ios16compat_mutable_traits_finish(void *traits, const void *base);
+
+static id compat_tc_with_traits(id self, SEL _cmd, void *mutations) {
+    (void)self;
+    (void)_cmd;
+    void *traits = ios16compat_mutable_traits_create(NULL);
+    if (mutations) {
+        struct compat_block_literal *blk = (struct compat_block_literal *)mutations;
+        if (blk->invoke) {
+            ((void (*)(void *, id))blk->invoke)(mutations, (id)traits);
+        }
+    }
+    id tc = (id)ios16compat_mutable_traits_finish(traits, NULL);
+    return objc_autorelease(tc);
+}
+
+static id compat_tc_by_modifying_traits(id self, SEL _cmd, void *mutations) {
+    (void)_cmd;
+    void *traits = ios16compat_mutable_traits_create((const void *)self);
+    if (mutations) {
+        struct compat_block_literal *blk = (struct compat_block_literal *)mutations;
+        if (blk->invoke) {
+            ((void (*)(void *, id))blk->invoke)(mutations, (id)traits);
+        }
+    }
+    id tc = (id)ios16compat_mutable_traits_finish(traits, (const void *)self);
+    return objc_autorelease(tc);
+}
+
 typedef struct {
     int64_t value;
     int32_t timescale;
@@ -282,6 +312,8 @@ static void compat_install_objc_selectors(void) {
         class_addMethod(tcCls, sel_registerName("sceneCaptureState"), (IMP)compat_ret_long_1, "q@:");
         class_addMethod(tcCls, sel_registerName("imageDynamicRange"), (IMP)compat_ret_long_1, "q@:");
         class_addMethod(object_getClass((id)tcCls), sel_registerName("traitCollectionWithImageDynamicRange:"), (IMP)compat_tc_with_dynamic_range, "@@:q");
+        class_addMethod(object_getClass((id)tcCls), sel_registerName("traitCollectionWithTraits:"), (IMP)compat_tc_with_traits, "@@:@?");
+        class_addMethod(tcCls, sel_registerName("traitCollectionByModifyingTraits:"), (IMP)compat_tc_by_modifying_traits, "@@:@?");
     }
     Class imgCls = objc_getClass("UIImage");
     if (imgCls) {
@@ -300,6 +332,8 @@ static void compat_install_objc_selectors(void) {
         class_addMethod(vcCls, sel_registerName("unregisterForTraitChanges:"), (IMP)compat_noop_1, "v@:@");
         class_addMethod(vcCls, sel_registerName("setNeedsUpdateContentUnavailableConfiguration"), (IMP)compat_noop_0, "v@:");
         class_addMethod(vcCls, sel_registerName("updateContentUnavailableConfigurationUsingState:"), (IMP)compat_noop_1, "v@:@");
+        class_addMethod(vcCls, sel_registerName("preferredTransition"), (IMP)compat_ret_nil, "@@:");
+        class_addMethod(vcCls, sel_registerName("setPreferredTransition:"), (IMP)compat_noop_1, "v@:@");
     }
     Class viewCls = objc_getClass("UIView");
     if (viewCls) {

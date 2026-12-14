@@ -670,3 +670,56 @@ public struct CompatContainerBackgroundPlacement: Equatable, Hashable, Sendable 
     public init() {}
     public static var widget: CompatContainerBackgroundPlacement { CompatContainerBackgroundPlacement() }
 }
+
+// ----------------------------------------------------------------------------
+// 15. SwiftUI.Section.create(isExpanded:content:header:footer:) (iOS 26 SDK 桥接)
+//     Xcode 26 编译的 Section.init 在非 iOS 26 分支会对 (Parent, Content, Footer, Binding<Bool>?)
+//     做 unsafeBitCast；iOS 16 的 Section 无 isExpanded 字段（小 17 字节）会直接触发 BRK #1。
+//     通过接管 Section.create 并打开存在类型，安全转调 iOS 13-16 原生 Section(header:footer:content:)。
+// ----------------------------------------------------------------------------
+@inline(never)
+private func _compatOpenSectionF<P: View, C: View, F: View>(
+    header: P,
+    content: C,
+    footer: F
+) -> Any {
+    Section(header: header, footer: footer) {
+        content
+    }
+}
+
+@inline(never)
+private func _compatOpenSectionC<P: View, C: View>(
+    header: P,
+    content: C,
+    footer: any View
+) -> Any {
+    _compatOpenSectionF(header: header, content: content, footer: footer)
+}
+
+@inline(never)
+private func _compatOpenSectionP<P: View>(
+    header: P,
+    content: any View,
+    footer: any View
+) -> Any {
+    _compatOpenSectionC(header: header, content: content, footer: footer)
+}
+
+extension Section {
+    public static func _c_create(
+        isExpanded: Binding<Bool>?,
+        content: Content,
+        header: Parent,
+        footer: Footer
+    ) -> Section<Parent, Content, Footer> {
+        _ = isExpanded
+        if let h = header as? any View,
+           let c = content as? any View,
+           let f = footer as? any View,
+           let sec = _compatOpenSectionP(header: h, content: c, footer: f) as? Section<Parent, Content, Footer> {
+            return sec
+        }
+        fatalError("[iOS16Compat] Section.create received non-View type on iOS 16")
+    }
+}
