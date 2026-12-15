@@ -226,6 +226,12 @@ static IMP g_orig_avrp_did_move_win = NULL;
 static IMP g_orig_avrp_layout = NULL;
 static IMP g_orig_avrp_did_add_subview = NULL;
 
+static IMP g_orig_mpv_set_tint = NULL;
+static IMP g_orig_mpv_did_move_win = NULL;
+static IMP g_orig_mpv_layout = NULL;
+static IMP g_orig_mpv_did_add_subview = NULL;
+static _Thread_local int g_in_mpv_silence = 0;
+
 static IMP compat_swizzle_class_only(Class cls, SEL sel, IMP newImp, const char *fallbackTypes) {
     if (!cls || !sel || !newImp) return NULL;
     Method m = class_getInstanceMethod(cls, sel);
@@ -398,6 +404,121 @@ static void compat_avrp_did_add_subview(id self, SEL _cmd, id subview) {
         ((void (*)(id, SEL, id))g_orig_avrp_did_add_subview)(self, _cmd, subview);
     }
     compat_silence_clear_route_picker(self);
+}
+
+static void compat_silence_clear_volume_view(id vv) {
+    if (!vv || g_in_mpv_silence) return;
+    id tint = ((id (*)(id, SEL))objc_msgSend)(vv, sel_registerName("tintColor"));
+    if (!compat_color_is_clear(tint)) return;
+
+    g_in_mpv_silence = 1;
+    SEL respSel = sel_registerName("respondsToSelector:");
+    SEL showsSel = sel_registerName("showsRouteButton");
+    SEL setShowsSel = sel_registerName("setShowsRouteButton:");
+    SEL setImgSel = sel_registerName("setRouteButtonImage:forState:");
+    static const unsigned long states[4] = { 0UL, 1UL, 2UL, 4UL };
+    int hasSetRouteImg = ((signed char (*)(id, SEL, SEL))objc_msgSend)(vv, respSel, setImgSel);
+
+    if (((signed char (*)(id, SEL, SEL))objc_msgSend)(vv, respSel, showsSel) &&
+        ((signed char (*)(id, SEL))objc_msgSend)(vv, showsSel)) {
+        if (((signed char (*)(id, SEL, SEL))objc_msgSend)(vv, respSel, setShowsSel)) {
+            ((void (*)(id, SEL, signed char))objc_msgSend)(vv, setShowsSel, 0);
+        }
+        if (hasSetRouteImg) {
+            for (int s = 0; s < 4; s++) {
+                ((void (*)(id, SEL, id, unsigned long))objc_msgSend)(vv, setImgSel, nil, states[s]);
+            }
+        }
+    }
+
+    id subviews = ((id (*)(id, SEL))objc_msgSend)(vv, sel_registerName("subviews"));
+    if (subviews) {
+        id snapshot = ((id (*)(id, SEL))objc_msgSend)(subviews, sel_registerName("copy"));
+        if (snapshot) {
+            unsigned long cnt = ((unsigned long (*)(id, SEL))objc_msgSend)(snapshot, sel_registerName("count"));
+            Class sliderCls = objc_getClass("UISlider");
+            SEL isKindSel = sel_registerName("isKindOfClass:");
+            SEL isHiddenSel = sel_registerName("isHidden");
+            SEL alphaSel = sel_registerName("alpha");
+            SEL setHiddenSel = sel_registerName("setHidden:");
+            SEL setAlphaSel = sel_registerName("setAlpha:");
+            SEL setUserIntSel = sel_registerName("setUserInteractionEnabled:");
+            SEL layerSel = sel_registerName("layer");
+            SEL setOpacitySel = sel_registerName("setOpacity:");
+            int clearedRouteImages = 0;
+
+            for (unsigned long i = 0; i < cnt; i++) {
+                id sub = ((id (*)(id, SEL, unsigned long))objc_msgSend)(snapshot, sel_registerName("objectAtIndex:"), i);
+                if (!sub) continue;
+                if (sliderCls && ((signed char (*)(id, SEL, Class))objc_msgSend)(sub, isKindSel, sliderCls)) {
+                    continue;
+                }
+                signed char hidden = ((signed char (*)(id, SEL))objc_msgSend)(sub, isHiddenSel);
+                double alpha = ((double (*)(id, SEL))objc_msgSend)(sub, alphaSel);
+                if (!hidden || alpha > 0.001) {
+                    ((void (*)(id, SEL, signed char))objc_msgSend)(sub, setHiddenSel, 1);
+                    ((void (*)(id, SEL, double))objc_msgSend)(sub, setAlphaSel, 0.0);
+                    ((void (*)(id, SEL, signed char))objc_msgSend)(sub, setUserIntSel, 0);
+                    id subLayer = ((id (*)(id, SEL))objc_msgSend)(sub, layerSel);
+                    if (subLayer) {
+                        ((void (*)(id, SEL, signed char))objc_msgSend)(subLayer, setHiddenSel, 1);
+                        ((void (*)(id, SEL, float))objc_msgSend)(subLayer, setOpacitySel, 0.0f);
+                    }
+                }
+                if (hasSetRouteImg && !clearedRouteImages) {
+                    clearedRouteImages = 1;
+                    for (int s = 0; s < 4; s++) {
+                        ((void (*)(id, SEL, id, unsigned long))objc_msgSend)(vv, setImgSel, nil, states[s]);
+                    }
+                }
+            }
+            objc_release(snapshot);
+        }
+    }
+    g_in_mpv_silence = 0;
+}
+
+static void compat_mpv_async_cleanup(void *ctx) {
+    if (!ctx) return;
+    id vv = (id)ctx;
+    compat_silence_clear_volume_view(vv);
+    objc_release(vv);
+}
+
+static void compat_mpv_set_tint_color(id self, SEL _cmd, id color) {
+    if (g_orig_mpv_set_tint) {
+        ((void (*)(id, SEL, id))g_orig_mpv_set_tint)(self, _cmd, color);
+    }
+    compat_silence_clear_volume_view(self);
+}
+
+static void compat_mpv_did_move_to_window(id self, SEL _cmd) {
+    if (g_orig_mpv_did_move_win) {
+        ((void (*)(id, SEL))g_orig_mpv_did_move_win)(self, _cmd);
+    }
+    compat_silence_clear_volume_view(self);
+    id win = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("window"));
+    if (win) {
+        id tint = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("tintColor"));
+        if (compat_color_is_clear(tint)) {
+            objc_retain(self);
+            dispatch_async_f(dispatch_get_main_queue(), (void *)self, compat_mpv_async_cleanup);
+        }
+    }
+}
+
+static void compat_mpv_layout_subviews(id self, SEL _cmd) {
+    if (g_orig_mpv_layout) {
+        ((void (*)(id, SEL))g_orig_mpv_layout)(self, _cmd);
+    }
+    compat_silence_clear_volume_view(self);
+}
+
+static void compat_mpv_did_add_subview(id self, SEL _cmd, id subview) {
+    if (g_orig_mpv_did_add_subview) {
+        ((void (*)(id, SEL, id))g_orig_mpv_did_add_subview)(self, _cmd, subview);
+    }
+    compat_silence_clear_volume_view(self);
 }
 
 static signed char compat_vn_perform_requests(id self, SEL _cmd, id requests, id *error) {
@@ -612,6 +733,29 @@ static void compat_install_objc_selectors(void) {
         if (!g_orig_avrp_did_add_subview) {
             g_orig_avrp_did_add_subview = compat_swizzle_class_only(
                 avrpCls, sel_registerName("didAddSubview:"), (IMP)compat_avrp_did_add_subview, "v@:@"
+            );
+        }
+    }
+    Class mpvCls = objc_getClass("MPVolumeView");
+    if (mpvCls) {
+        if (!g_orig_mpv_set_tint) {
+            g_orig_mpv_set_tint = compat_swizzle_class_only(
+                mpvCls, sel_registerName("setTintColor:"), (IMP)compat_mpv_set_tint_color, "v@:@"
+            );
+        }
+        if (!g_orig_mpv_did_move_win) {
+            g_orig_mpv_did_move_win = compat_swizzle_class_only(
+                mpvCls, sel_registerName("didMoveToWindow"), (IMP)compat_mpv_did_move_to_window, "v@:"
+            );
+        }
+        if (!g_orig_mpv_layout) {
+            g_orig_mpv_layout = compat_swizzle_class_only(
+                mpvCls, sel_registerName("layoutSubviews"), (IMP)compat_mpv_layout_subviews, "v@:"
+            );
+        }
+        if (!g_orig_mpv_did_add_subview) {
+            g_orig_mpv_did_add_subview = compat_swizzle_class_only(
+                mpvCls, sel_registerName("didAddSubview:"), (IMP)compat_mpv_did_add_subview, "v@:@"
             );
         }
     }

@@ -58,34 +58,66 @@ extension Text {
 //      _$s7SwiftUI4ViewPAAE8onChange2of7initial_Qrqd___Sbyqd___qd__tctSQRd__lF (+QOMQ)
 //      _$s7SwiftUI4ViewPAAE8onChange2of7initial_Qrqd___SbyyctSQRd__lF (+QOMQ)
 // ----------------------------------------------------------------------------
+private final class CompatOnChange2Box<V> {
+    var previous: V
+    var latestValue: V
+    var initial: Bool
+    var action: (V, V) -> Void
+    var didFireInitial: Bool = false
+
+    init(value: V, initial: Bool, action: @escaping (V, V) -> Void) {
+        self.previous = value
+        self.latestValue = value
+        self.initial = initial
+        self.action = action
+    }
+}
+
 internal struct CompatOnChange2Modifier<V: Equatable>: ViewModifier {
     let value: V
     let initial: Bool
     let action: (V, V) -> Void
-    @State private var previous: V
-    @State private var didFireInitial = false
+    @State private var box: CompatOnChange2Box<V>
 
     init(value: V, initial: Bool, action: @escaping (V, V) -> Void) {
         self.value = value
         self.initial = initial
         self.action = action
-        self._previous = State(initialValue: value)
+        self._box = State(initialValue: CompatOnChange2Box(value: value, initial: initial, action: action))
     }
 
     func body(content: Content) -> some View {
-        content
+        let currentBox = box
+        currentBox.latestValue = value
+        currentBox.initial = initial
+        currentBox.action = action
+        return content
             .onAppear {
-                if initial && !didFireInitial {
-                    didFireInitial = true
-                    previous = value
-                    action(value, value)
+                if currentBox.initial && !currentBox.didFireInitial {
+                    currentBox.didFireInitial = true
+                    let latest = currentBox.latestValue
+                    currentBox.previous = latest
+                    let fn = currentBox.action
+                    fn(latest, latest)
                 }
             }
             .onChange(of: value) { newValue in
-                let old = previous
-                previous = newValue
-                action(old, newValue)
+                let old = currentBox.previous
+                currentBox.previous = newValue
+                let fn = currentBox.action
+                fn(old, newValue)
             }
+    }
+}
+
+private final class CompatOnChange0Box {
+    var initial: Bool
+    var action: () -> Void
+    var didFireInitial: Bool = false
+
+    init(initial: Bool, action: @escaping () -> Void) {
+        self.initial = initial
+        self.action = action
     }
 }
 
@@ -93,18 +125,30 @@ internal struct CompatOnChange0Modifier<V: Equatable>: ViewModifier {
     let value: V
     let initial: Bool
     let action: () -> Void
-    @State private var didFireInitial = false
+    @State private var box: CompatOnChange0Box
+
+    init(value: V, initial: Bool, action: @escaping () -> Void) {
+        self.value = value
+        self.initial = initial
+        self.action = action
+        self._box = State(initialValue: CompatOnChange0Box(initial: initial, action: action))
+    }
 
     func body(content: Content) -> some View {
-        content
+        let currentBox = box
+        currentBox.initial = initial
+        currentBox.action = action
+        return content
             .onAppear {
-                if initial && !didFireInitial {
-                    didFireInitial = true
-                    action()
+                if currentBox.initial && !currentBox.didFireInitial {
+                    currentBox.didFireInitial = true
+                    let fn = currentBox.action
+                    fn()
                 }
             }
             .onChange(of: value) { _ in
-                action()
+                let fn = currentBox.action
+                fn()
             }
     }
 }
