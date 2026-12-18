@@ -406,27 +406,20 @@ static void compat_avrp_did_add_subview(id self, SEL _cmd, id subview) {
     compat_silence_clear_route_picker(self);
 }
 
-static void compat_silence_clear_volume_view(id vv) {
+static void compat_silence_clear_volume_view(id vv, int allowMutateShowsRoute) {
     if (!vv || g_in_mpv_silence) return;
     id tint = ((id (*)(id, SEL))objc_msgSend)(vv, sel_registerName("tintColor"));
     if (!compat_color_is_clear(tint)) return;
 
     g_in_mpv_silence = 1;
-    SEL respSel = sel_registerName("respondsToSelector:");
-    SEL showsSel = sel_registerName("showsRouteButton");
-    SEL setShowsSel = sel_registerName("setShowsRouteButton:");
-    SEL setImgSel = sel_registerName("setRouteButtonImage:forState:");
-    static const unsigned long states[4] = { 0UL, 1UL, 2UL, 4UL };
-    int hasSetRouteImg = ((signed char (*)(id, SEL, SEL))objc_msgSend)(vv, respSel, setImgSel);
-
-    if (((signed char (*)(id, SEL, SEL))objc_msgSend)(vv, respSel, showsSel) &&
-        ((signed char (*)(id, SEL))objc_msgSend)(vv, showsSel)) {
-        if (((signed char (*)(id, SEL, SEL))objc_msgSend)(vv, respSel, setShowsSel)) {
-            ((void (*)(id, SEL, signed char))objc_msgSend)(vv, setShowsSel, 0);
-        }
-        if (hasSetRouteImg) {
-            for (int s = 0; s < 4; s++) {
-                ((void (*)(id, SEL, id, unsigned long))objc_msgSend)(vv, setImgSel, nil, states[s]);
+    if (allowMutateShowsRoute) {
+        SEL respSel = sel_registerName("respondsToSelector:");
+        SEL showsSel = sel_registerName("showsRouteButton");
+        SEL setShowsSel = sel_registerName("setShowsRouteButton:");
+        if (((signed char (*)(id, SEL, SEL))objc_msgSend)(vv, respSel, showsSel) &&
+            ((signed char (*)(id, SEL))objc_msgSend)(vv, showsSel)) {
+            if (((signed char (*)(id, SEL, SEL))objc_msgSend)(vv, respSel, setShowsSel)) {
+                ((void (*)(id, SEL, signed char))objc_msgSend)(vv, setShowsSel, 0);
             }
         }
     }
@@ -445,7 +438,6 @@ static void compat_silence_clear_volume_view(id vv) {
             SEL setUserIntSel = sel_registerName("setUserInteractionEnabled:");
             SEL layerSel = sel_registerName("layer");
             SEL setOpacitySel = sel_registerName("setOpacity:");
-            int clearedRouteImages = 0;
 
             for (unsigned long i = 0; i < cnt; i++) {
                 id sub = ((id (*)(id, SEL, unsigned long))objc_msgSend)(snapshot, sel_registerName("objectAtIndex:"), i);
@@ -465,12 +457,6 @@ static void compat_silence_clear_volume_view(id vv) {
                         ((void (*)(id, SEL, float))objc_msgSend)(subLayer, setOpacitySel, 0.0f);
                     }
                 }
-                if (hasSetRouteImg && !clearedRouteImages) {
-                    clearedRouteImages = 1;
-                    for (int s = 0; s < 4; s++) {
-                        ((void (*)(id, SEL, id, unsigned long))objc_msgSend)(vv, setImgSel, nil, states[s]);
-                    }
-                }
             }
             objc_release(snapshot);
         }
@@ -481,7 +467,7 @@ static void compat_silence_clear_volume_view(id vv) {
 static void compat_mpv_async_cleanup(void *ctx) {
     if (!ctx) return;
     id vv = (id)ctx;
-    compat_silence_clear_volume_view(vv);
+    compat_silence_clear_volume_view(vv, 1);
     objc_release(vv);
 }
 
@@ -489,14 +475,14 @@ static void compat_mpv_set_tint_color(id self, SEL _cmd, id color) {
     if (g_orig_mpv_set_tint) {
         ((void (*)(id, SEL, id))g_orig_mpv_set_tint)(self, _cmd, color);
     }
-    compat_silence_clear_volume_view(self);
+    compat_silence_clear_volume_view(self, 1);
 }
 
 static void compat_mpv_did_move_to_window(id self, SEL _cmd) {
     if (g_orig_mpv_did_move_win) {
         ((void (*)(id, SEL))g_orig_mpv_did_move_win)(self, _cmd);
     }
-    compat_silence_clear_volume_view(self);
+    compat_silence_clear_volume_view(self, 1);
     id win = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("window"));
     if (win) {
         id tint = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("tintColor"));
@@ -511,14 +497,14 @@ static void compat_mpv_layout_subviews(id self, SEL _cmd) {
     if (g_orig_mpv_layout) {
         ((void (*)(id, SEL))g_orig_mpv_layout)(self, _cmd);
     }
-    compat_silence_clear_volume_view(self);
+    compat_silence_clear_volume_view(self, 0);
 }
 
 static void compat_mpv_did_add_subview(id self, SEL _cmd, id subview) {
     if (g_orig_mpv_did_add_subview) {
         ((void (*)(id, SEL, id))g_orig_mpv_did_add_subview)(self, _cmd, subview);
     }
-    compat_silence_clear_volume_view(self);
+    compat_silence_clear_volume_view(self, 0);
 }
 
 static signed char compat_vn_perform_requests(id self, SEL _cmd, id requests, id *error) {
