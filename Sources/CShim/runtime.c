@@ -753,6 +753,11 @@ static void compat_install_objc_selectors(void) {
 __attribute__((used, visibility("default")))
 CFStringRef kCMSampleAttachmentKey_HDR10PlusPerFrameData = CFSTR("HDR10PlusPerFrameData");
 
+// AVFoundation 的 AVURLAssetOverrideMIMETypeKey (iOS 17+)。
+// iOS 16 上用作用相同的旧键名，使指定的 MIME 类型仍然生效。
+__attribute__((used, visibility("default")))
+CFStringRef AVURLAssetOverrideMIMETypeKey = CFSTR("AVURLAssetOutOfBandMIMETypeKey");
+
 __attribute__((constructor))
 static void compat_init_swift_metadata(void) {
     compat_install_objc_selectors();

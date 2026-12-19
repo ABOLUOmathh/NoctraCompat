@@ -369,6 +369,24 @@ public struct CompatUIContentUnavailableConfiguration: UIContentConfiguration {
         return c
     }
 
+    /// 搜索无结果页：放大镜图标 + 本地化文案
+    public static func search() -> CompatUIContentUnavailableConfiguration {
+        var c = CompatUIContentUnavailableConfiguration()
+        c.image = UIImage(
+            systemName: "magnifyingglass",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .regular)
+        )
+        let lang = Locale.preferredLanguages.first ?? "en"
+        if lang.hasPrefix("zh-Hant") || lang.hasPrefix("zh-HK") || lang.hasPrefix("zh-TW") {
+            c.text = "無結果"
+        } else if lang.hasPrefix("zh") {
+            c.text = "无结果"
+        } else {
+            c.text = "No Results"
+        }
+        return c
+    }
+
     public func makeContentView() -> any UIView & UIContentView {
         CompatUIContentUnavailableView(configuration: self)
     }

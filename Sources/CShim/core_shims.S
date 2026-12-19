@@ -284,6 +284,44 @@ _$sScJyScJs3JobVncfC:
 _$ss11ExecutorJobVyABScJcfC:
     ret
 
+// ExecutorJob.priority.getter (iOS 17+): x0 = Job*，返回 JobPriority(UInt8)
+// Job 布局: HeapObject(16) + SchedulerPrivate[2](16) + JobFlags(u32 @32)，优先级在 8..15 位
+.globl _$ss11ExecutorJobV8prioritys0B8PriorityVvg
+_$ss11ExecutorJobV8prioritys0B8PriorityVvg:
+    ldr  w0, [x0, #32]
+    ubfx w0, w0, #8, #8
+    ret
+
+// MusicKit ApplicationMusicPlayer.Queue.init(album:startingAt:) / init(playlist:startingAt:) (iOS 16.4+)
+// initializing 入口: x0/x1 = 参数地址(+1)，x20 = 调用方刚 swift_allocObject 的未初始化对象，x0 返回对象。
+// 先用公开接口构造真正的队列，再归还未初始化的空壳。
+.p2align 2
+.globl _$s8MusicKit011ApplicationA6PlayerC5QueueC5album10startingAtAeA5AlbumV_AA5TrackOtcfc
+_$s8MusicKit011ApplicationA6PlayerC5QueueC5album10startingAtAeA5AlbumV_AA5TrackOtcfc:
+    stp x29, x30, [sp, #-32]!
+    stp x20, x19, [sp, #16]
+    mov x29, sp
+    bl  _noctracompat_music_queue_album
+    b   L_compat_music_queue_finish
+
+.globl _$s8MusicKit011ApplicationA6PlayerC5QueueC8playlist10startingAtAeA8PlaylistV_AI5EntryVtcfc
+_$s8MusicKit011ApplicationA6PlayerC5QueueC8playlist10startingAtAeA8PlaylistV_AI5EntryVtcfc:
+    stp x29, x30, [sp, #-32]!
+    stp x20, x19, [sp, #16]
+    mov x29, sp
+    bl  _noctracompat_music_queue_playlist
+L_compat_music_queue_finish:
+    mov  x19, x0
+    ldr  x0, [sp, #16]
+    ldr  x8, [x0]
+    ldr  w1, [x8, #0x30]
+    ldrh w2, [x8, #0x34]
+    bl   _swift_deallocUninitializedObject
+    mov  x0, x19
+    ldp  x20, x19, [sp, #16]
+    ldp  x29, x30, [sp], #32
+    ret
+
 // ============================================================================
 // 8. Swift 6 / Xcode 26+ 寄存器保留版 ARC 辅助函数 (_swift_retain_xN / _swift_release_xN)
 //    已在 Rex 尾调用 (initializeWithCopy) 反汇编中验证：

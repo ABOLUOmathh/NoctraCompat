@@ -32,6 +32,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatTranslation.swift"
   "$ROOT/Sources/SwiftCompat/CompatVision.swift"
   "$ROOT/Sources/SwiftCompat/CompatAppIntentsWidget.swift"
+  "$ROOT/Sources/SwiftCompat/CompatMusicKit.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
@@ -85,6 +86,7 @@ xcrun --sdk iphoneos swiftc \
   -framework CloudKit \
   -framework NaturalLanguage \
   -framework Vision \
+  -framework MusicKit \
   -framework WidgetKit \
   -framework AppIntents
 
