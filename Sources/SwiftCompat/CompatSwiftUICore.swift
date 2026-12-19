@@ -277,7 +277,14 @@ extension Color {
     }
 
     public func _c_resolve(in environment: EnvironmentValues) -> CompatColorResolved {
-        let uiColor = UIColor(self)
+        // 必须按传入环境的深浅色与对比度取色；直接 getRed 会用 UITraitCollection.current，
+        // 在视图更新之外往往是浅色，导致深色界面下 Color.primary 被取成黑色
+        let traits = UITraitCollection(traitsFrom: [
+            UITraitCollection.current,
+            UITraitCollection(userInterfaceStyle: environment.colorScheme == .dark ? .dark : .light),
+            UITraitCollection(accessibilityContrast: environment.colorSchemeContrast == .increased ? .high : .normal)
+        ])
+        let uiColor = UIColor(self).resolvedColor(with: traits)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
         if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
             return CompatColorResolved(

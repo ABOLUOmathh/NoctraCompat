@@ -87,6 +87,9 @@ xcrun --sdk iphoneos swiftc \
   -framework StoreKit \
   -framework MusicKit
 
+python3 "$ROOT/scripts/retarget_conformances.py" "$BUILD/libiOS15Compat.dylib"
+codesign --force --sign - "$BUILD/libiOS15Compat.dylib"
+
 echo "==> [5/5] 完整性自检 (校验全量目标符号 + 动态库依赖)"
 otool -L "$BUILD/libiOS15Compat.dylib"
 

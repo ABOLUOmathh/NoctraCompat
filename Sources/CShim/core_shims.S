@@ -186,6 +186,14 @@ _compat_cgfloat_mn_ptr:
 _compat_double_mn_ptr:
     .quad _$sSdMn
 
+// 供 scripts/retarget_conformances.py 把工具栏遵循改指到系统类型
+.globl _compat_optional_mn_ptr
+_compat_optional_mn_ptr:
+    .quad _$sSqMn
+.globl _compat_conditional_mn_ptr
+_compat_conditional_mn_ptr:
+    .quad _$s7SwiftUI19_ConditionalContentVMn
+
 .globl _g_cgfloat_animatable_wt
 .p2align 3
 _g_cgfloat_animatable_wt:

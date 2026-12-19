@@ -14,13 +14,108 @@ public struct CompatNavigationPath {
     public init() {}
 }
 
+/// 保存 navigationDestination(for:) 注册的目标页。只在主线程的视图更新中访问。
+final class CompatNavigationRegistry: ObservableObject {
+    private var builders: [ObjectIdentifier: (AnyHashable) -> AnyView?] = [:]
+    private var lastElements: [Int: AnyHashable] = [:]
+
+    func register<D: Hashable, C: View>(_ type: D.Type, _ destination: @escaping (D) -> C) {
+        builders[ObjectIdentifier(type)] = { value in
+            (value.base as? D).map { AnyView(destination($0)) }
+        }
+    }
+
+    func view(for element: AnyHashable) -> AnyView? {
+        builders[ObjectIdentifier(type(of: element.base))]?(element)
+    }
+
+    /// 返回动画期间路径已经变短，用最近一次的元素避免页面先变空白
+    func element(at index: Int, in elements: [AnyHashable]) -> AnyHashable? {
+        if index < elements.count {
+            lastElements[index] = elements[index]
+        }
+        return lastElements[index]
+    }
+}
+
+private struct CompatNavigationRegistryKey: EnvironmentKey {
+    static var defaultValue: CompatNavigationRegistry? { nil }
+}
+
+extension EnvironmentValues {
+    var compatNavigationRegistry: CompatNavigationRegistry? {
+        get { self[CompatNavigationRegistryKey.self] }
+        set { self[CompatNavigationRegistryKey.self] = newValue }
+    }
+}
+
+/// 第 index 层的隐藏跳转：路径长度超过 index 时压入对应页面
+struct CompatNavigationLevel: View {
+    let index: Int
+    let elements: [AnyHashable]
+    let truncate: (Int) -> Void
+    let registry: CompatNavigationRegistry
+
+    var body: some View {
+        NavigationLink(
+            isActive: Binding(
+                get: { elements.count > index },
+                set: { if !$0 { truncate(index) } }
+            ),
+            destination: {
+                CompatNavigationPage(index: index, elements: elements, truncate: truncate, registry: registry)
+            },
+            label: { EmptyView() }
+        )
+        .isDetailLink(false)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+}
+
+struct CompatNavigationPage: View {
+    let index: Int
+    let elements: [AnyHashable]
+    let truncate: (Int) -> Void
+    let registry: CompatNavigationRegistry
+    @State private var retry = 0
+
+    private var page: AnyView? {
+        _ = retry
+        return registry.element(at: index, in: elements).flatMap { registry.view(for: $0) }
+    }
+
+    var body: some View {
+        let current = page
+        Group {
+            if let current = current {
+                current
+            } else {
+                // 目标页可能在首次显示之后才注册，补一次刷新
+                Color.clear.onAppear {
+                    if retry < 3 { DispatchQueue.main.async { retry += 1 } }
+                }
+            }
+        }
+        .background(
+            CompatNavigationLevel(index: index + 1, elements: elements, truncate: truncate, registry: registry)
+        )
+        .environment(\.compatNavigationRegistry, registry)
+    }
+}
+
 public struct CompatNavigationStack<Data, Root: View>: View {
     private let rootView: Root
+    private let readPath: () -> [AnyHashable]
+    private let truncate: (Int) -> Void
+    @StateObject private var registry = CompatNavigationRegistry()
 
     public init(
         @ViewBuilder root: () -> Root
     ) where Data == CompatNavigationPath {
         self.rootView = root()
+        self.readPath = { [] }
+        self.truncate = { _ in }
     }
 
     public init(
@@ -28,13 +123,33 @@ public struct CompatNavigationStack<Data, Root: View>: View {
         @ViewBuilder root: () -> Root
     ) where Data: MutableCollection, Data: RandomAccessCollection, Data: RangeReplaceableCollection, Data.Element: Hashable {
         self.rootView = root()
+        self.readPath = { path.wrappedValue.map { AnyHashable($0) } }
+        self.truncate = { count in
+            if path.wrappedValue.count > count {
+                path.wrappedValue = Data(path.wrappedValue.prefix(count))
+            }
+        }
     }
 
     public var body: some View {
         NavigationView {
             rootView
+                .background(
+                    CompatNavigationLevel(index: 0, elements: readPath(), truncate: truncate, registry: registry)
+                )
+                .environment(\.compatNavigationRegistry, registry)
         }
         .navigationViewStyle(.stack)
+    }
+}
+
+struct CompatNavigationDestinationModifier<D: Hashable, C: View>: ViewModifier {
+    let destination: (D) -> C
+    @Environment(\.compatNavigationRegistry) private var registry
+
+    func body(content: Content) -> some View {
+        let _ = registry?.register(D.self, destination)
+        content
     }
 }
 
@@ -43,7 +158,7 @@ extension View {
         for data: D.Type,
         @ViewBuilder destination: @escaping (D) -> C
     ) -> some View {
-        self
+        self.modifier(CompatNavigationDestinationModifier(destination: destination))
     }
 }
 
@@ -671,16 +786,109 @@ extension View {
     }
 }
 
-public struct CompatOptionalToolbarContent<Wrapped> {}
+// ----------------------------------------------------------------------------
+// Optional / _ConditionalContent : ToolbarContent（iOS 16 才有的系统遵循）
+//
+// 下面两个结构体与系统的 Optional<Wrapped>、_ConditionalContent<First, Second> 内存布局相同。
+// 链接后 scripts/retarget_conformances.py 会把它们的遵循描述符改为指向系统类型，
+// 这样运行时按类型名解析 View.Body 时也能查到遵循，而不只是静态引用可用。
+// 因此见证方法收到的 Self 实际是系统类型，实现里一律先转成系统类型再处理。
+// ----------------------------------------------------------------------------
+public typealias CompatResolvedToolbarItem = ToolbarItem<(), AnyView>
+
+private func compatCustomToolbarBody<T: ToolbarContent>(_ content: T) -> Any? {
+    if T.Body.self == Never.self || T.Body.self == CompatResolvedToolbarItem.self { return nil }
+    return content.body
+}
+
+/// iOS 15 的工具栏项数量是静态的：有内容时取出其中的位置和视图，没有内容时给出空视图
+func compatResolveToolbarItem(_ root: Any) -> CompatResolvedToolbarItem {
+    var placement: ToolbarItemPlacement = .automatic
+    var views: [AnyView] = []
+
+    func walk(_ value: Any, _ depth: Int) {
+        if let found = value as? ToolbarItemPlacement {
+            if views.isEmpty { placement = found }
+            return
+        }
+        let mirror = Mirror(reflecting: value)
+        if mirror.displayStyle != .optional {
+            if let view = value as? any View {
+                views.append(AnyView(view))
+                return
+            }
+            if let custom = value as? any ToolbarContent, let body = compatCustomToolbarBody(custom) {
+                walk(body, depth + 1)
+                return
+            }
+        }
+        guard depth < 12 else { return }
+        for child in mirror.children { walk(child.value, depth + 1) }
+    }
+    walk(root, 0)
+
+    let resolved: AnyView
+    switch views.count {
+    case 0: resolved = AnyView(EmptyView())
+    case 1: resolved = views[0]
+    default:
+        let all = views
+        resolved = AnyView(HStack { ForEach(0..<all.count, id: \.self) { all[$0] } })
+    }
+    return ToolbarItem(placement: placement) { resolved }
+}
+
+extension Optional where Wrapped: ToolbarContent {
+    var compatToolbarItem: CompatResolvedToolbarItem { compatResolveToolbarItem(self as Any) }
+}
+
+extension _ConditionalContent where TrueContent: ToolbarContent, FalseContent: ToolbarContent {
+    var compatToolbarItem: CompatResolvedToolbarItem { compatResolveToolbarItem(self) }
+}
+
+@frozen
+public struct CompatOptionalToolbarContent<Wrapped> {
+    public var value: Wrapped?
+}
+
 extension CompatOptionalToolbarContent: ToolbarContent where Wrapped: ToolbarContent {
-    public var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .automatic) { EmptyView() }
+    public typealias Body = ToolbarItem<(), AnyView>
+
+    public var body: ToolbarItem<(), AnyView> {
+        return compatResolveToolbarItem(value as Any)
+    }
+
+    public static func _makeContent(
+        content: _GraphValue<Self>, inputs: _GraphInputs, resolved: inout _ToolbarItemList
+    ) {
+        let real = unsafeBitCast(content, to: _GraphValue<Wrapped?>.self)
+        ToolbarItem<(), AnyView>._makeContent(
+            content: real[\Wrapped?.compatToolbarItem], inputs: inputs, resolved: &resolved)
     }
 }
 
-public struct CompatConditionalToolbarContent<First, Second> {}
+@frozen
+public struct CompatConditionalToolbarContent<First, Second> {
+    @frozen
+    public enum Storage {
+        case trueContent(First)
+        case falseContent(Second)
+    }
+    public var storage: Storage
+}
+
 extension CompatConditionalToolbarContent: ToolbarContent where First: ToolbarContent, Second: ToolbarContent {
-    public var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .automatic) { EmptyView() }
+    public typealias Body = ToolbarItem<(), AnyView>
+
+    public var body: ToolbarItem<(), AnyView> {
+        return compatResolveToolbarItem(storage)
+    }
+
+    public static func _makeContent(
+        content: _GraphValue<Self>, inputs: _GraphInputs, resolved: inout _ToolbarItemList
+    ) {
+        let real = unsafeBitCast(content, to: _GraphValue<_ConditionalContent<First, Second>>.self)
+        ToolbarItem<(), AnyView>._makeContent(
+            content: real[\_ConditionalContent<First, Second>.compatToolbarItem], inputs: inputs, resolved: &resolved)
     }
 }
