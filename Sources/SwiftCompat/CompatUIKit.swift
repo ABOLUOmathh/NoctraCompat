@@ -469,6 +469,15 @@ public final class CompatUIContentUnavailableView: UIView, UIContentView {
     }
 }
 
+/// UIContentUnavailableView(configuration:) 的分配入口。调用方在 x20 传入系统类而不是对象，
+/// 不能别名到只负责初始化的入口；这里忽略它并创建兼容视图。
+@_silgen_name("$sSo24UIContentUnavailableViewC5UIKitE13configurationAbC0aB13ConfigurationV_tcfC")
+public func _compat_makeContentUnavailableView(
+    _ configuration: __owned CompatUIContentUnavailableConfiguration
+) -> CompatUIContentUnavailableView {
+    CompatUIContentUnavailableView(configuration: configuration)
+}
+
 /// 供 runtime.c 构造函数读取 CompatUIContentUnavailableConfiguration : UIContentConfiguration 的真实 Witness Table
 @_cdecl("ios16compat_cuc_witness_table")
 public func ios16compat_cuc_witness_table() -> UnsafeRawPointer {

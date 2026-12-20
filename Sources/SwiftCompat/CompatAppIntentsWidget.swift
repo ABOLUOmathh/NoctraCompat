@@ -98,6 +98,52 @@ private final class _CompatUncheckedSendable<T>: @unchecked Sendable {
     }
 }
 
+// iOS 17 会在添加小组件时用实体查询的 defaultResult() 填好参数，并允许长按编辑。
+// iOS 16 的 StaticConfiguration 两者都没有，因此在取画面前把仍为空的实体参数补成默认项；
+// 应用没有给出默认项时，取建议列表的第一项。每次都重新查询，应用内改动预设后会跟随更新。
+private protocol _CompatDefaultableValue {
+    var _compatIsEmpty: Bool { get }
+    static func _compatDefault() async -> Self?
+}
+
+extension Optional: _CompatDefaultableValue where Wrapped: AppEntity {
+    fileprivate var _compatIsEmpty: Bool { if case .none = self { return true } else { return false } }
+
+    fileprivate static func _compatDefault() async -> Wrapped?? {
+        let query = Wrapped.defaultQuery
+        if let value = await query.defaultResult(), let entity = (value as Any) as? Wrapped {
+            return .some(.some(entity))
+        }
+        if let result = try? await query.suggestedEntities(),
+           let entity = ((result as Any) as? [Wrapped])?.first {
+            return .some(.some(entity))
+        }
+        return nil
+    }
+}
+
+private protocol _CompatDefaultableParameter {
+    func _compatFillDefault() async
+}
+
+extension IntentParameter: _CompatDefaultableParameter where Value: _CompatDefaultableValue {
+    fileprivate func _compatFillDefault() async {
+        guard wrappedValue._compatIsEmpty, let value = await Value._compatDefault() else { return }
+        wrappedValue = value
+    }
+}
+
+private func _compatMakeConfiguredIntent<I: AppIntent>(_ type: I.Type) async -> I {
+    let intent = I()
+    // IntentParameter 是引用类型，补值会直接作用于 intent
+    for child in Mirror(reflecting: intent).children {
+        if let parameter = child.value as? any _CompatDefaultableParameter {
+            await parameter._compatFillDefault()
+        }
+    }
+    return intent
+}
+
 private struct _CompatStaticBridgeProvider<P: CompatAppIntentTimelineProvider>: TimelineProvider {
     typealias Entry = P.Entry
     let provider: P
@@ -111,7 +157,8 @@ private struct _CompatStaticBridgeProvider<P: CompatAppIntentTimelineProvider>: 
         let cBox = _CompatUncheckedSendable(context)
         let cbBox = _CompatUncheckedSendable(completion)
         Task {
-            let entry = await pBox.value.snapshot(for: P.Intent(), in: cBox.value)
+            let intent = await _compatMakeConfiguredIntent(P.Intent.self)
+            let entry = await pBox.value.snapshot(for: intent, in: cBox.value)
             cbBox.value(entry)
         }
     }
@@ -121,7 +168,8 @@ private struct _CompatStaticBridgeProvider<P: CompatAppIntentTimelineProvider>: 
         let cBox = _CompatUncheckedSendable(context)
         let cbBox = _CompatUncheckedSendable(completion)
         Task {
-            let tl = await pBox.value.timeline(for: P.Intent(), in: cBox.value)
+            let intent = await _compatMakeConfiguredIntent(P.Intent.self)
+            let tl = await pBox.value.timeline(for: intent, in: cBox.value)
             cbBox.value(tl)
         }
     }

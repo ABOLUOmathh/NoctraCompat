@@ -272,8 +272,10 @@ def main():
     print(f"Swift 对象导出符号数: {len(swift_defined)}")
 
     # 1. C/ASM 已直接覆盖
-    direct_hit = [s for s in required if s in c_defined]
-    need_swift = [s for s in required if s not in c_defined]
+    # Swift 里用 @_silgen_name / @objc 直接以系统符号名定义的也算直接覆盖
+    direct = set(c_defined) | set(swift_defined)
+    direct_hit = [s for s in required if s in direct]
+    need_swift = [s for s in required if s not in direct]
 
     # 2. 对 Swift 导出符号和剩余目标符号批量 demangle
     dem_swift = batch_demangle(swift_defined)
