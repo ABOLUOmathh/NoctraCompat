@@ -188,6 +188,10 @@ public class CompatCKSyncEngine {
             }
         }
 
+        public struct DidFetchChanges {
+            public init() {}
+        }
+
         case stateUpdate(StateUpdate)
         case accountChange(AccountChange)
         case fetchedDatabaseChanges(FetchedDatabaseChanges)
@@ -197,6 +201,7 @@ public class CompatCKSyncEngine {
         case willFetchChanges(WillFetchChanges)
         case willFetchRecordZoneChanges(WillFetchRecordZoneChanges)
         case didFetchRecordZoneChanges(DidFetchRecordZoneChanges)
+        case didFetchChanges(DidFetchChanges)
     }
 
     public let configuration: Configuration
@@ -345,6 +350,9 @@ public class CompatCKSyncEngine {
             }
             try await fetchRecordZoneChangesLoop(zoneID: zoneID)
         }
+        if !checkCancelled() {
+            await configuration.delegate.handleEvent(.didFetchChanges(.init()), syncEngine: self)
+        }
     }
 
     private func fetchDatabaseChangesLoop() async throws -> [CKRecordZone.ID] {
@@ -438,6 +446,9 @@ public class CompatCKSyncEngine {
                 zoneError = ckErr
                 await configuration.delegate.handleEvent(.didFetchRecordZoneChanges(.init(error: zoneError)), syncEngine: self)
                 throw ckErr
+            } catch {
+                await configuration.delegate.handleEvent(.didFetchRecordZoneChanges(.init(error: nil)), syncEngine: self)
+                throw error
             }
         }
 

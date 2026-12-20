@@ -369,8 +369,26 @@ public struct CompatUIContentUnavailableConfiguration: UIContentConfiguration {
         return c
     }
 
+    /// 搜索无结果页：放大镜图标 + 本地化文案
+    public static func search() -> CompatUIContentUnavailableConfiguration {
+        var c = CompatUIContentUnavailableConfiguration()
+        c.image = UIImage(
+            systemName: "magnifyingglass",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .regular)
+        )
+        let lang = Locale.preferredLanguages.first ?? "en"
+        if lang.hasPrefix("zh-Hant") || lang.hasPrefix("zh-HK") || lang.hasPrefix("zh-TW") {
+            c.text = "無結果"
+        } else if lang.hasPrefix("zh") {
+            c.text = "无结果"
+        } else {
+            c.text = "No Results"
+        }
+        return c
+    }
+
     public func makeContentView() -> any UIView & UIContentView {
-        CompatContentUnavailableUIKitView(configuration: self)
+        CompatUIContentUnavailableView(configuration: self)
     }
 
     public func updated(for state: any UIConfigurationState) -> CompatUIContentUnavailableConfiguration {
@@ -378,8 +396,9 @@ public struct CompatUIContentUnavailableConfiguration: UIContentConfiguration {
     }
 }
 
-private final class CompatContentUnavailableUIKitView: UIView, UIContentView {
-    var configuration: any UIContentConfiguration {
+@objc(UIContentUnavailableView)
+public final class CompatUIContentUnavailableView: UIView, UIContentView {
+    public var configuration: any UIContentConfiguration {
         didSet { apply() }
     }
 
@@ -388,8 +407,9 @@ private final class CompatContentUnavailableUIKitView: UIView, UIContentView {
     private let imageView = UIImageView()
     private let label = UILabel()
     private let button = UIButton(type: .system)
+    private var installedAction: UIAction?
 
-    init(configuration: CompatUIContentUnavailableConfiguration) {
+    public init(configuration: CompatUIContentUnavailableConfiguration) {
         self.configuration = configuration
         super.init(frame: .zero)
         backgroundColor = .clear
@@ -432,10 +452,15 @@ private final class CompatContentUnavailableUIKitView: UIView, UIContentView {
         imageView.isHidden = (cfg.image == nil)
         label.text = cfg.text
         label.isHidden = (cfg.text == nil || cfg.text?.isEmpty == true)
+        if let old = installedAction {
+            button.removeAction(old, for: .touchUpInside)
+            installedAction = nil
+        }
         if let action = cfg.buttonProperties.primaryAction {
             button.isHidden = false
             button.configuration = cfg.button
             button.addAction(action, for: .touchUpInside)
+            installedAction = action
         } else if cfg.button.title != nil {
             button.isHidden = false
             button.configuration = cfg.button
@@ -445,6 +470,15 @@ private final class CompatContentUnavailableUIKitView: UIView, UIContentView {
     }
 }
 
+/// UIContentUnavailableView(configuration:) 的分配入口。调用方在 x20 传入系统类而不是对象，
+/// 不能别名到只负责初始化的入口；这里忽略它并创建兼容视图。
+@_silgen_name("$sSo24UIContentUnavailableViewC5UIKitE13configurationAbC0aB13ConfigurationV_tcfC")
+public func _compat_makeContentUnavailableView(
+    _ configuration: __owned CompatUIContentUnavailableConfiguration
+) -> CompatUIContentUnavailableView {
+    CompatUIContentUnavailableView(configuration: configuration)
+}
+
 /// 供 runtime.c 构造函数读取 CompatUIContentUnavailableConfiguration : UIContentConfiguration 的真实 Witness Table
 @_cdecl("ios16compat_cuc_witness_table")
 public func ios16compat_cuc_witness_table() -> UnsafeRawPointer {
@@ -452,4 +486,122 @@ public func ios16compat_cuc_witness_table() -> UnsafeRawPointer {
     return withUnsafeBytes(of: ex) { buf in
         buf.load(fromByteOffset: 4 * MemoryLayout<Int>.size, as: UnsafeRawPointer.self)
     }
+}
+
+// ----------------------------------------------------------------------------
+// 5. UITraitCollection.traitCollectionWithTraits: / traitCollectionByModifyingTraits:
+// ----------------------------------------------------------------------------
+@objc public final class CompatObjCMutableTraits: NSObject {
+    @objc public var userInterfaceStyle: UIUserInterfaceStyle = .unspecified
+    @objc public var displayScale: CGFloat = 0
+    @objc public var horizontalSizeClass: UIUserInterfaceSizeClass = .unspecified
+    @objc public var verticalSizeClass: UIUserInterfaceSizeClass = .unspecified
+    @objc public var layoutDirection: UITraitEnvironmentLayoutDirection = .unspecified
+    @objc public var userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
+    @objc public var userInterfaceLevel: UIUserInterfaceLevel = .unspecified
+    @objc public var accessibilityContrast: UIAccessibilityContrast = .unspecified
+    @objc public var legibilityWeight: UILegibilityWeight = .unspecified
+    @objc public var preferredContentSizeCategory: UIContentSizeCategory = .unspecified
+    @objc public var displayGamut: UIDisplayGamut = .unspecified
+    @objc public var activeAppearance: UIUserInterfaceActiveAppearance = .unspecified
+    @objc public var forceTouchCapability: UIForceTouchCapability = .unknown
+    @objc public var imageDynamicRange: Int = 0
+    @objc public var sceneCaptureState: Int = 1
+    @objc public var typesettingLanguage: String = ""
+    @objc public var toolbarItemPresentationSize: Int = -1
+    @objc public var listEnvironment: Int = 0
+
+    @objc(setObject:forTrait:) public func setObject(_ object: Any?, forTrait trait: AnyClass) {}
+    @objc(setNSIntegerValue:forTrait:) public func setNSIntegerValue(_ value: Int, forTrait trait: AnyClass) {}
+    @objc(setCGFloatValue:forTrait:) public func setCGFloatValue(_ value: CGFloat, forTrait trait: AnyClass) {}
+
+    public override init() {
+        super.init()
+    }
+
+    public convenience init(base: UITraitCollection) {
+        self.init()
+        self.userInterfaceStyle = base.userInterfaceStyle
+        self.displayScale = base.displayScale
+        self.horizontalSizeClass = base.horizontalSizeClass
+        self.verticalSizeClass = base.verticalSizeClass
+        self.layoutDirection = base.layoutDirection
+        self.userInterfaceIdiom = base.userInterfaceIdiom
+        self.userInterfaceLevel = base.userInterfaceLevel
+        self.accessibilityContrast = base.accessibilityContrast
+        self.legibilityWeight = base.legibilityWeight
+        self.preferredContentSizeCategory = base.preferredContentSizeCategory
+        self.displayGamut = base.displayGamut
+        self.activeAppearance = base.activeAppearance
+        self.forceTouchCapability = base.forceTouchCapability
+    }
+
+    public func buildTraitCollection(base: UITraitCollection?) -> UITraitCollection {
+        var list: [UITraitCollection] = []
+        if let base = base {
+            list.append(base)
+        }
+        if userInterfaceStyle != .unspecified {
+            list.append(UITraitCollection(userInterfaceStyle: userInterfaceStyle))
+        }
+        if displayScale > 0 {
+            list.append(UITraitCollection(displayScale: displayScale))
+        }
+        if horizontalSizeClass != .unspecified {
+            list.append(UITraitCollection(horizontalSizeClass: horizontalSizeClass))
+        }
+        if verticalSizeClass != .unspecified {
+            list.append(UITraitCollection(verticalSizeClass: verticalSizeClass))
+        }
+        if layoutDirection != .unspecified {
+            list.append(UITraitCollection(layoutDirection: layoutDirection))
+        }
+        if userInterfaceIdiom != .unspecified {
+            list.append(UITraitCollection(userInterfaceIdiom: userInterfaceIdiom))
+        }
+        if userInterfaceLevel != .unspecified {
+            list.append(UITraitCollection(userInterfaceLevel: userInterfaceLevel))
+        }
+        if accessibilityContrast != .unspecified {
+            list.append(UITraitCollection(accessibilityContrast: accessibilityContrast))
+        }
+        if legibilityWeight != .unspecified {
+            list.append(UITraitCollection(legibilityWeight: legibilityWeight))
+        }
+        if preferredContentSizeCategory != .unspecified {
+            list.append(UITraitCollection(preferredContentSizeCategory: preferredContentSizeCategory))
+        }
+        if displayGamut != .unspecified {
+            list.append(UITraitCollection(displayGamut: displayGamut))
+        }
+        if activeAppearance != .unspecified {
+            list.append(UITraitCollection(activeAppearance: activeAppearance))
+        }
+        if forceTouchCapability != .unknown {
+            list.append(UITraitCollection(forceTouchCapability: forceTouchCapability))
+        }
+        return list.isEmpty ? UITraitCollection() : UITraitCollection(traitsFrom: list)
+    }
+}
+
+@_cdecl("ios16compat_mutable_traits_create")
+public func ios16compat_mutable_traits_create(_ basePtr: UnsafeRawPointer?) -> UnsafeMutableRawPointer {
+    let traits: CompatObjCMutableTraits
+    if let basePtr = basePtr {
+        let base = Unmanaged<UITraitCollection>.fromOpaque(basePtr).takeUnretainedValue()
+        traits = CompatObjCMutableTraits(base: base)
+    } else {
+        traits = CompatObjCMutableTraits()
+    }
+    return Unmanaged.passRetained(traits).toOpaque()
+}
+
+@_cdecl("ios16compat_mutable_traits_finish")
+public func ios16compat_mutable_traits_finish(_ traitsPtr: UnsafeMutableRawPointer, _ basePtr: UnsafeRawPointer?) -> UnsafeMutableRawPointer {
+    let traits = Unmanaged<CompatObjCMutableTraits>.fromOpaque(traitsPtr).takeRetainedValue()
+    let base: UITraitCollection? = basePtr.map {
+        Unmanaged<UITraitCollection>.fromOpaque($0).takeUnretainedValue()
+    }
+    let tc = traits.buildTraitCollection(base: base)
+    return Unmanaged.passRetained(tc).toOpaque()
 }

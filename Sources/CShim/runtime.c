@@ -144,6 +144,36 @@ struct compat_block_literal {
     void *descriptor;
 };
 
+extern void *ios16compat_mutable_traits_create(const void *base);
+extern void *ios16compat_mutable_traits_finish(void *traits, const void *base);
+
+static id compat_tc_with_traits(id self, SEL _cmd, void *mutations) {
+    (void)self;
+    (void)_cmd;
+    void *traits = ios16compat_mutable_traits_create(NULL);
+    if (mutations) {
+        struct compat_block_literal *blk = (struct compat_block_literal *)mutations;
+        if (blk->invoke) {
+            ((void (*)(void *, id))blk->invoke)(mutations, (id)traits);
+        }
+    }
+    id tc = (id)ios16compat_mutable_traits_finish(traits, NULL);
+    return objc_autorelease(tc);
+}
+
+static id compat_tc_by_modifying_traits(id self, SEL _cmd, void *mutations) {
+    (void)_cmd;
+    void *traits = ios16compat_mutable_traits_create((const void *)self);
+    if (mutations) {
+        struct compat_block_literal *blk = (struct compat_block_literal *)mutations;
+        if (blk->invoke) {
+            ((void (*)(void *, id))blk->invoke)(mutations, (id)traits);
+        }
+    }
+    id tc = (id)ios16compat_mutable_traits_finish(traits, (const void *)self);
+    return objc_autorelease(tc);
+}
+
 typedef struct {
     int64_t value;
     int32_t timescale;
@@ -273,6 +303,21 @@ static void compat_ws_request_geom_update(id self, SEL _cmd, id prefs, void *err
 }
 
 static void compat_install_objc_selectors(void) {
+    Class tcCls139 = objc_getClass("UITraitCollection");
+    if (tcCls139) {
+        class_addMethod(object_getClass((id)tcCls139), sel_registerName("traitCollectionWithTraits:"), (IMP)compat_tc_with_traits, "@@:@?");
+        class_addMethod(tcCls139, sel_registerName("traitCollectionByModifyingTraits:"), (IMP)compat_tc_by_modifying_traits, "@@:@?");
+    }
+    Class vcCls139 = objc_getClass("UIViewController");
+    if (vcCls139) {
+        class_addMethod(vcCls139, sel_registerName("preferredTransition"), (IMP)compat_ret_nil, "@@:");
+        class_addMethod(vcCls139, sel_registerName("setPreferredTransition:"), (IMP)compat_noop_1, "v@:@");
+    }
+    Class mtlCls139 = objc_getClass("MTLCompileOptions");
+    if (mtlCls139) {
+        class_addMethod(mtlCls139, sel_registerName("optimizationLevel"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(mtlCls139, sel_registerName("setOptimizationLevel:"), (IMP)compat_noop_long, "v@:q");
+    }
     Class tcCls = objc_getClass("UITraitCollection");
     if (tcCls) {
         class_addMethod(tcCls, sel_registerName("sceneCaptureState"), (IMP)compat_ret_long_1, "q@:");
@@ -871,4 +916,20 @@ void compat_concurrency_removeCancellationHandler(void *rec) {
         g_orig_remove_cancel_handler(rec);
     }
     if (found) free(found);
+}
+
+// iOS 17 的公开键名；iOS 15 上使用作用相同的旧键名
+__attribute__((used, visibility("default")))
+CFStringRef AVURLAssetOverrideMIMETypeKey = CFSTR("AVURLAssetOutOfBandMIMETypeKey");
+
+// iOS 16 的路径布尔运算。Rex 在结果为空时会改用等比缩放计算轮廓，因此返回空即可
+__attribute__((used, visibility("default")))
+const void *CGPathCreateCopyByUnioningPath(const void *path, const void *mask, _Bool evenOdd) {
+    (void)path; (void)mask; (void)evenOdd;
+    return NULL;
+}
+__attribute__((used, visibility("default")))
+const void *CGPathCreateCopyBySubtractingPath(const void *path, const void *mask, _Bool evenOdd) {
+    (void)path; (void)mask; (void)evenOdd;
+    return NULL;
 }

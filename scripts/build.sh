@@ -33,6 +33,8 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatStoreMusic15.swift"
   "$ROOT/Sources/SwiftCompat/CompatTipKit.swift"
   "$ROOT/Sources/SwiftCompat/CompatCloudKit.swift"
+  "$ROOT/Sources/SwiftCompat/CompatVision.swift"
+  "$ROOT/Sources/SwiftCompat/CompatRex139.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
@@ -85,7 +87,9 @@ xcrun --sdk iphoneos swiftc \
   -framework AVFoundation \
   -framework CoreMedia \
   -framework StoreKit \
-  -framework MusicKit
+  -framework MusicKit \
+  -framework MediaPlayer \
+  -framework Vision
 
 python3 "$ROOT/scripts/retarget_conformances.py" "$BUILD/libiOS15Compat.dylib"
 codesign --force --sign - "$BUILD/libiOS15Compat.dylib"

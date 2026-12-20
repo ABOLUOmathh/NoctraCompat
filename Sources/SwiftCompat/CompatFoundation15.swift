@@ -275,6 +275,23 @@ extension Locale {
     public struct CompatLanguageCode: Equatable, Hashable {
         public let identifier: String
         public init(_ identifier: String) { self.identifier = identifier }
+
+        public enum CompatIdentifierType: Sendable {
+            case alpha2
+            case alpha3
+        }
+
+        public func identifier(_ type: CompatIdentifierType) -> String? {
+            let canonical = Locale.canonicalLanguageIdentifier(from: identifier).lowercased()
+            let base = canonical.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? canonical
+            switch type {
+            case .alpha2:
+                return base.count == 2 ? base : nil
+            case .alpha3:
+                if base.count == 3 { return base }
+                return compatISO3Language(base)
+            }
+        }
     }
 
     public struct CompatRegion: Equatable, Hashable {
@@ -349,12 +366,43 @@ public protocol CompatRegexComponent {
 public struct CompatRegex<Output>: CompatRegexComponent {
     public struct Match {
         public let range: Range<String.Index>
+        internal let groups: [Substring?]
+
+        /// Output 是 (Substring, Substring, Substring?, ...)；Substring 与 Substring? 等长，可逐格写入
+        public subscript<T>(dynamicMember keyPath: KeyPath<Output, T>) -> T {
+            let stride = MemoryLayout<Substring?>.stride
+            let count = MemoryLayout<Output>.size / stride
+            precondition(MemoryLayout<Output>.size == count * stride && count <= groups.count,
+                         "Regex.Match 输出类型与捕获组不符")
+            let raw = UnsafeMutableRawPointer.allocate(
+                byteCount: max(count, 1) * stride, alignment: MemoryLayout<Substring?>.alignment)
+            let slots = raw.bindMemory(to: Substring?.self, capacity: max(count, 1))
+            for i in 0..<count { (slots + i).initialize(to: groups[i]) }
+            defer {
+                slots.deinitialize(count: count)
+                raw.deallocate()
+            }
+            return raw.assumingMemoryBound(to: Output.self).pointee[keyPath: keyPath]
+        }
+    }
+
+    private static func captureGroups(_ m: NSTextCheckingResult, in base: String) -> [Substring?] {
+        (0..<m.numberOfRanges).map { i in
+            m.range(at: i).location == NSNotFound ? nil : Range(m.range(at: i), in: base).map { base[$0] }
+        }
     }
 
     private let pattern: String
     private let nsRegex: NSRegularExpression?
 
     public init(_c__regexString pattern: String, version: Int) {
+        // 编译器传入的是带分隔符的字面量：/.../ 或 #/.../#
+        var pattern = pattern
+        let hashes = pattern.prefix(while: { $0 == "#" }).count
+        let open = String(repeating: "#", count: hashes) + "/", close = "/" + String(repeating: "#", count: hashes)
+        if pattern.count >= open.count + close.count, pattern.hasPrefix(open), pattern.hasSuffix(close) {
+            pattern = String(pattern.dropFirst(open.count).dropLast(close.count))
+        }
         self.pattern = pattern
         self.nsRegex = try? NSRegularExpression(pattern: pattern, options: [])
     }
@@ -369,7 +417,7 @@ public struct CompatRegex<Output>: CompatRegexComponent {
             return nil
         }
         guard let swiftRange = Range(m.range, in: base) else { return nil }
-        return Match(range: swiftRange)
+        return Match(range: swiftRange, groups: Self.captureGroups(m, in: base))
     }
 
     public func wholeMatch(in string: String) throws -> Match? {
@@ -379,7 +427,7 @@ public struct CompatRegex<Output>: CompatRegexComponent {
             return nil
         }
         guard let swiftRange = Range(m.range, in: string) else { return nil }
-        return Match(range: swiftRange)
+        return Match(range: swiftRange, groups: Self.captureGroups(m, in: string))
     }
 }
 

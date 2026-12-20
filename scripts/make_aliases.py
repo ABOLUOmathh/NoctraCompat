@@ -10,6 +10,19 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("CompatUnitsFormatStyle", "UnitsFormatStyle"),
+    ("UnitsFormatStyle.CompatUnitWidth", "UnitsFormatStyle.UnitWidth"),
+    ("UnitsFormatStyle.CompatUnit", "UnitsFormatStyle.Unit"),
+    ("UnitsFormatStyle.CompatZeroValueUnitsDisplayStrategy", "UnitsFormatStyle.ZeroValueUnitsDisplayStrategy"),
+    ("UnitsFormatStyle.CompatFractionalPartDisplayStrategy", "UnitsFormatStyle.FractionalPartDisplayStrategy"),
+    ("CompatLanguageCode.CompatIdentifierType", "CompatLanguageCode.IdentifierType"),
+    ("Playlist.CompatEntry.CompatItem", "Playlist.Entry.Item"),
+    ("Playlist.CompatEntry", "Playlist.Entry"),
+    ("NoctraCompat.CompatContainerBackgroundPlacement", "SwiftUI.ContainerBackgroundPlacement"),
+    ("NoctraCompat.CompatWidgetRenderingMode", "WidgetKit.WidgetRenderingMode"),
+    ("NoctraCompat.CompatGridLayout", "SwiftUI.GridLayout"),
+    ("NoctraCompat.CompatGridRow", "SwiftUI.GridRow"),
+    ("NoctraCompat.CompatGrid", "SwiftUI.Grid"),
     ("NoctraCompat.CompatUISheetPresentationControllerDetentResolutionContext", "__C.UISheetPresentationControllerDetentResolutionContext"),
     ("NoctraCompat.CompatUITraitPreferredContentSizeCategory", "UIKit.UITraitPreferredContentSizeCategory"),
     ("NoctraCompat.CompatUIPopoverPresentationControllerSourceItem", "__C.UIPopoverPresentationControllerSourceItem"),
@@ -177,6 +190,7 @@ NAME_FIXUPS = [
     ("_c__regexString:", "_regexString:"),
     ("_c_payloadType:", "payloadType:"),
     ("_c_components:", "components:"),
+    ("_c_value:", "value:"),
     ("_c_content:", "content:"),
     ("_c_observableWrappedValue:", "wrappedValue:"),
     ("_c_minimumDistance:", "minimumDistance:"),
@@ -257,6 +271,7 @@ def canonical_loose(s: str) -> str:
     s = s.replace("@Swift.Sendable ", "").replace("@Sendable ", "")
     s = s.replace("(extension in SwiftUI):", "")
     s = s.replace("(extension in UIKit):", "")
+    s = s.replace("(extension in WidgetKit):", "")
     s = s.replace("(extension in Network):", "")
     s = s.replace("(extension in Foundation):", "")
     s = s.replace("(extension in CoreTransferable):", "")
@@ -353,8 +368,10 @@ def main():
     print(f"Swift 对象导出符号数: {len(swift_defined)}")
 
     # 1. C/ASM 已直接覆盖
-    direct_hit = [s for s in required if s in c_defined]
-    need_swift = [s for s in required if s not in c_defined]
+    # Swift 里用 @_silgen_name / @objc 直接以系统符号名定义的也算直接覆盖
+    direct = c_defined | swift_defined
+    direct_hit = [s for s in required if s in direct]
+    need_swift = [s for s in required if s not in direct]
 
     # 2. 对 Swift 导出符号和剩余目标符号批量 demangle
     dem_swift = batch_demangle(swift_defined)

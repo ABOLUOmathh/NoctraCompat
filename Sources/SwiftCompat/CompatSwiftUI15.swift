@@ -16,6 +16,19 @@ public struct CompatNavigationPath {
 
 /// 保存 navigationDestination(for:) 注册的目标页。只在主线程的视图更新中访问。
 final class CompatNavigationRegistry: ObservableObject {
+    /// 最近显示的导航栈，供 NavigationLink(value:) 压入页面
+    static weak var current: CompatNavigationRegistry?
+
+    /// 没有绑定路径（或类型不符）时，由 NavigationLink(value:) 压入的元素
+    @Published var pushed: [AnyHashable] = []
+    /// 绑定了路径时写回应用自己的数组；类型不符返回 false
+    var appendToPath: ((AnyHashable) -> Bool)?
+
+    func push(_ value: AnyHashable) {
+        if pushed.isEmpty, appendToPath?(value) == true { return }
+        pushed.append(value)
+    }
+
     private var builders: [ObjectIdentifier: (AnyHashable) -> AnyView?] = [:]
     private var lastElements: [Int: AnyHashable] = [:]
 
@@ -108,6 +121,7 @@ public struct CompatNavigationStack<Data, Root: View>: View {
     private let rootView: Root
     private let readPath: () -> [AnyHashable]
     private let truncate: (Int) -> Void
+    private let append: (AnyHashable) -> Bool
     @StateObject private var registry = CompatNavigationRegistry()
 
     public init(
@@ -116,6 +130,7 @@ public struct CompatNavigationStack<Data, Root: View>: View {
         self.rootView = root()
         self.readPath = { [] }
         self.truncate = { _ in }
+        self.append = { _ in false }
     }
 
     public init(
@@ -129,17 +144,38 @@ public struct CompatNavigationStack<Data, Root: View>: View {
                 path.wrappedValue = Data(path.wrappedValue.prefix(count))
             }
         }
+        self.append = { value in
+            guard let element = value.base as? Data.Element else { return false }
+            path.wrappedValue.append(element)
+            return true
+        }
     }
 
     public var body: some View {
-        NavigationView {
+        let base = readPath()
+        let cut = truncate
+        let registry = self.registry
+        registry.appendToPath = append
+        return NavigationView {
             rootView
                 .background(
-                    CompatNavigationLevel(index: 0, elements: readPath(), truncate: truncate, registry: registry)
+                    CompatNavigationLevel(
+                        index: 0,
+                        elements: base + registry.pushed,
+                        truncate: { count in
+                            let keep = max(0, count - base.count)
+                            if registry.pushed.count > keep {
+                                registry.pushed = Array(registry.pushed.prefix(keep))
+                            }
+                            if count < base.count { cut(count) }
+                        },
+                        registry: registry
+                    )
                 )
                 .environment(\.compatNavigationRegistry, registry)
         }
         .navigationViewStyle(.stack)
+        .onAppear { CompatNavigationRegistry.current = registry }
     }
 }
 
@@ -500,6 +536,11 @@ extension CompatLabeledContent: View where Label: View, Content: View {
 }
 
 extension CompatLabeledContent where Label == Text, Content == Text {
+    public init<S: StringProtocol>(_ titleKey: LocalizedStringKey, value: S) {
+        self._label = AnyView(Text(titleKey))
+        self._content = AnyView(Text(value))
+    }
+
     public init<S1: StringProtocol, S2: StringProtocol>(_ title: S1, value: S2) {
         self._label = AnyView(Text(title))
         self._content = AnyView(Text(value))
