@@ -369,7 +369,7 @@ def main():
 
     # 1. C/ASM 已直接覆盖
     # Swift 里用 @_silgen_name / @objc 直接以系统符号名定义的也算直接覆盖
-    direct = c_defined | swift_defined
+    direct = set(c_defined) | set(swift_defined)
     direct_hit = [s for s in required if s in direct]
     need_swift = [s for s in required if s not in direct]
 
