@@ -10,6 +10,10 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatImageDynamicRange", "SwiftUI.Image.DynamicRange"),
+    ("NoctraCompat.CompatKeyEquivalentBox", "SwiftUI.KeyEquivalent"),
+    ("NoctraCompat.CompatColorResource", "DeveloperToolsSupport.ColorResource"),
+    ("NoctraCompat.CompatImageResource", "DeveloperToolsSupport.ImageResource"),
     ("NoctraCompat.CompatSerialQueueAttributes", "(extension in Dispatch):__C.OS_dispatch_queue_serial.Attributes"),
     ("NoctraCompat.CompatDiscontiguousSlice", "Swift.DiscontiguousSlice"),
     ("NoctraCompat.CompatRangeSet", "Swift.RangeSet"),
@@ -168,6 +172,8 @@ def normalize_demangled(s: str) -> str:
     # 去掉末尾修饰差异（如 @Sendable / 泛型名统一等）前先做精确替换
     for src, dst in TYPE_MAP:
         s = s.replace(src, dst)
+    # 其余 CompatXxx 默认对应 SwiftUI.Xxx
+    s = re.sub(r"NoctraCompat\.Compat(?=[A-Z_])", "SwiftUI.", s)
     for src, dst in NAME_FIXUPS:
         s = s.replace(src, dst)
     # 兼容 SwiftUI/UIKit/Network/Symbols 扩展上下文差异

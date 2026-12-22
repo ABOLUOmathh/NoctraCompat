@@ -484,3 +484,10 @@ _compat_static_array_block:
     .space 16, 0
 _$ss20__StaticArrayStorageCN:
     .space 496, 0
+
+// ControlSize.extraLarge -> iOS 16 的 .large（枚举序号 3）
+.section __TEXT,__const
+.globl _$s7SwiftUI11ControlSizeO10extraLargeyA2CmFWC
+.p2align 2
+_$s7SwiftUI11ControlSizeO10extraLargeyA2CmFWC:
+    .long 3

@@ -111,62 +111,6 @@ public struct CompatMagnifyGesture: Gesture {
 // ----------------------------------------------------------------------------
 // 2. Transition 协议与具体转场类型 -> 映射到 iOS 16 原生 AnyTransition
 // ----------------------------------------------------------------------------
-public protocol CompatTransition {
-    func _c_toAnyTransition() -> AnyTransition
-}
-
-public struct CompatCombinedTransition<A: CompatTransition, B: CompatTransition>: CompatTransition {
-    let a: A
-    let b: B
-    public func _c_toAnyTransition() -> AnyTransition {
-        a._c_toAnyTransition().combined(with: b._c_toAnyTransition())
-    }
-}
-
-extension CompatTransition {
-    public func combined<T: CompatTransition>(with other: T) -> some CompatTransition {
-        CompatCombinedTransition(a: self, b: other)
-    }
-}
-
-public struct CompatIdentityTransition: CompatTransition {
-    public init() {}
-    public func _c_toAnyTransition() -> AnyTransition { .identity }
-}
-
-public struct CompatOpacityTransition: CompatTransition {
-    public init() {}
-    public func _c_toAnyTransition() -> AnyTransition { .opacity }
-}
-
-public struct CompatMoveTransition: CompatTransition {
-    public var edge: Edge
-    public init(edge: Edge) { self.edge = edge }
-    public func _c_toAnyTransition() -> AnyTransition { .move(edge: edge) }
-}
-
-public struct CompatScaleTransition: CompatTransition {
-    public var scale: Double
-    public var anchor: UnitPoint
-    public init(_ scale: Double, anchor: UnitPoint = .center) {
-        self.scale = scale
-        self.anchor = anchor
-    }
-    public func _c_toAnyTransition() -> AnyTransition { .scale(scale: scale, anchor: anchor) }
-}
-
-public struct CompatOffsetTransition: CompatTransition {
-    public var offset: CGSize
-    public init(_ offset: CGSize) { self.offset = offset }
-    public func _c_toAnyTransition() -> AnyTransition { .offset(offset) }
-}
-
-extension AnyTransition {
-    public init<T: CompatTransition>(_ transition: T) {
-        self = transition._c_toAnyTransition()
-    }
-}
-
 // ----------------------------------------------------------------------------
 // 3. ScrollView iOS 17+ 体系 (ScrollTarget / ScrollPosition / ContentMargins / ScrollTransition 等)
 // ----------------------------------------------------------------------------
@@ -388,7 +332,7 @@ extension View {
     }
 
     public func _c_defaultScrollAnchor(_ anchor: UnitPoint?) -> some View {
-        self
+        self.modifier(CompatDefaultAnchorModifier(anchor: anchor, initial: true, follow: true))
     }
 
     public func _c_scrollBounceBehavior(
@@ -435,23 +379,8 @@ public struct CompatSpring {
         initialVelocity: V = .zero,
         time: TimeInterval
     ) -> V {
-        if time <= 0 { return .zero }
-        let d = max(0.05, duration)
-        if time >= d { return target }
-        let t = time / d
-        // 平滑阻尼插值曲线 (ease-out cubic)
-        let progress = 1.0 - pow(1.0 - t, 3.0)
-        var res = target
-        res.scale(by: progress)
-        return res
+        position(target: target, initialVelocity: initialVelocity, time: max(0, time))
     }
-}
-
-public struct CompatUnitCurve {
-    public let kind: Int
-    public static var linear: CompatUnitCurve { .init(kind: 0) }
-    public static var easeIn: CompatUnitCurve { .init(kind: 1) }
-    public static var easeOut: CompatUnitCurve { .init(kind: 2) }
 }
 
 public protocol CompatKeyframeTrackContent<Value> {
