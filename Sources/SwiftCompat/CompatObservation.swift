@@ -44,6 +44,8 @@ private struct CompatGraphAPI {
     typealias CreateWeak = @convention(c) (UInt32) -> UInt64
     typealias GetWeak = @convention(c) (UInt64) -> UInt32
     typealias Invalidate = @convention(c) (UInt32) -> Void
+    typealias ClearUpdate = @convention(c) () -> UnsafeRawPointer?
+    typealias SetUpdate = @convention(c) (UnsafeRawPointer?) -> Void
 
     /// AGAttributeNil
     static let none: UInt32 = 2
@@ -53,6 +55,25 @@ private struct CompatGraphAPI {
     let getWeak: GetWeak
     let invalidate: Invalidate
     let input: CompatGraphInputAPI?
+    let clearUpdate: ClearUpdate?
+    let setUpdate: SetUpdate?
+
+    /// 正在计算的界面节点。SwiftUI 计算 body 时会把当前更新标记为“暂不更新”（指针最低位置 1），
+    /// 此时 AGGraphGetCurrentAttribute 返回空；这里临时去掉标记读取，再原样恢复。
+    func currentAttribute() -> UInt32 {
+        let direct = getCurrent()
+        guard direct == CompatGraphAPI.none, let clear = clearUpdate, let set = setUpdate else { return direct }
+        guard let saved = clear() else { return direct }
+        let bits = UInt(bitPattern: saved)
+        guard bits & 1 == 1 else {
+            set(saved)
+            return direct
+        }
+        set(UnsafeRawPointer(bitPattern: bits & ~UInt(1)))
+        let attribute = getCurrent()
+        set(saved)
+        return attribute
+    }
 
     static let shared: CompatGraphAPI? = {
         let path = "/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph"
@@ -66,7 +87,9 @@ private struct CompatGraphAPI {
             createWeak: unsafeBitCast(create, to: CreateWeak.self),
             getWeak: unsafeBitCast(get, to: GetWeak.self),
             invalidate: unsafeBitCast(invalidate, to: Invalidate.self),
-            input: CompatGraphInputAPI(handle: handle))
+            input: CompatGraphInputAPI(handle: handle),
+            clearUpdate: dlsym(handle, "AGGraphClearUpdate").map { unsafeBitCast($0, to: ClearUpdate.self) },
+            setUpdate: dlsym(handle, "AGGraphSetUpdate").map { unsafeBitCast($0, to: SetUpdate.self) })
     }()
 }
 
@@ -182,7 +205,7 @@ private final class CompatObservationStorage: @unchecked Sendable {
 
     func recordRead(_ keyPath: AnyKeyPath, _ label: @autoclosure () -> String) {
         guard let api = CompatGraphAPI.shared else { CompatObservationDiag.log("AttributeGraph 接口缺失"); return }
-        let attribute = api.getCurrent()
+        let attribute = api.currentAttribute()
         // 不在界面计算过程中读取（普通业务代码）时无需记录
         guard attribute != CompatGraphAPI.none else {
             CompatObservationDiag.log("read-outside \(label())")
