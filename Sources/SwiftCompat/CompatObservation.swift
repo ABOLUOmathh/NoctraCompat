@@ -16,81 +16,72 @@ public enum CompatObservationEvents {
 
 /// SwiftUI 依赖图（AttributeGraph）的少量入口。全部按名查找，任何一个缺失就整体停用，退回到不通知的旧行为。
 private struct CompatGraphAPI {
-    typealias GetCurrent = @convention(c) () -> UInt32
     typealias CreateWeak = @convention(c) (UInt32) -> UInt64
     typealias GetWeak = @convention(c) (UInt64) -> UInt32
     typealias Invalidate = @convention(c) (UInt32) -> Void
-    typealias ClearUpdate = @convention(c) () -> UnsafeRawPointer?
-    typealias SetUpdate = @convention(c) (UnsafeRawPointer?) -> Void
 
     /// AGAttributeNil
     static let none: UInt32 = 2
 
-    let getCurrent: GetCurrent
     let createWeak: CreateWeak
     let getWeak: GetWeak
     let invalidate: Invalidate
     let input: CompatGraphInputAPI?
-    let clearUpdate: ClearUpdate?
-    let setUpdate: SetUpdate?
-    /// AGGraphGetCurrentAttribute 的指令与 iOS 16.3 反汇编一致（帧栈位于 update+0x60/+0x68）。
-    /// 只有核对通过，才在去掉“暂不更新”标记前检查帧栈是否为空；否则不走这条路径。
-    let frameLayoutVerified: Bool
+    /// 保存“当前更新”线程变量编号的地址，由 AGGraphGetCurrentAttribute 的指令解出。
+    let updateKeySlot: UnsafeRawPointer
 
-    /// 正在计算的界面节点。SwiftUI 计算 body 时会把当前更新标记为“暂不更新”（指针最低位置 1），
-    /// 此时 AGGraphGetCurrentAttribute 返回空；这里临时去掉标记读取，再原样恢复。
+    /// 正在计算的界面节点，不在界面计算过程中则返回 none。全程只读，不调用系统函数：
+    /// - 界面图创建之前线程变量编号为 0，而 0 号位是线程自身的地址，系统函数会误读并崩溃；
+    /// - 后台线程可能有更新对象但没有正在计算的节点（帧栈为空），系统函数同样会崩溃；
+    /// - 计算 body 时指针最低位带“暂不更新”标记，系统函数会返回空，这里忽略该标记。
     func currentAttribute() -> UInt32 {
-        let direct = getCurrent()
-        guard direct == CompatGraphAPI.none, let clear = clearUpdate, let set = setUpdate else { return direct }
-        guard let saved = clear() else { return direct }
-        let bits = UInt(bitPattern: saved)
-        guard bits & 1 == 1 else {
-            set(saved)
-            return direct
-        }
-        // 后台线程等场合可能带着标记但没有正在计算的节点（帧栈为空）：
-        // 此时系统函数会读取空栈的最后一项而崩溃，必须先检查。
-        guard frameLayoutVerified, let update = UnsafeRawPointer(bitPattern: bits & ~UInt(1)) else {
-            set(saved)
-            return direct
+        let key = updateKeySlot.load(as: UInt.self)
+        guard key != 0, key < 768, let value = pthread_getspecific(pthread_key_t(key)),
+              let update = UnsafeRawPointer(bitPattern: UInt(bitPattern: value) & ~UInt(1)) else {
+            return CompatGraphAPI.none
         }
         let frames = update.load(fromByteOffset: 0x60, as: UInt.self)
         let count = update.load(fromByteOffset: 0x68, as: UInt.self)
-        guard frames != 0, count != 0 else {
-            set(saved)
-            return direct
-        }
-        set(update)
-        let attribute = getCurrent()
-        set(saved)
-        return attribute
+        guard count != 0, let base = UnsafeRawPointer(bitPattern: frames) else { return CompatGraphAPI.none }
+        return base.load(fromByteOffset: Int(count - 1) * 8, as: UInt32.self)
+    }
+
+    /// 核对 AGGraphGetCurrentAttribute 的指令并解出线程变量编号的地址；任何一条不符就返回 nil（停用通知）。
+    private static func decodeKeySlot(_ function: UnsafeMutableRawPointer) -> UnsafeRawPointer? {
+        let pc = UInt(bitPattern: function) & ((1 << 39) - 1)
+        guard let code = UnsafeRawPointer(bitPattern: pc) else { return nil }
+        func word(_ i: Int) -> UInt32 { code.load(fromByteOffset: i * 4, as: UInt32.self) }
+        guard word(0) & 0x9F00_001F == 0x9000_0008,   // adrp x8, page
+              word(1) & 0xFFC0_03FF == 0x9100_0108,   // add  x8, x8, #off
+              word(2) == 0xF940_0108,                 // ldr  x8, [x8]
+              word(3) == 0xD53B_D069,                 // mrs  x9, TPIDRRO_EL0
+              word(4) == 0xF868_7928,                 // ldr  x8, [x9, x8, lsl #3]
+              word(9) == 0xA946_2109,                 // ldp  x9, x8, [x8, #0x60]
+              word(10) == 0x8B08_0D28,                // add  x8, x9, x8, lsl #3
+              word(11) == 0xB85F_8100 else { return nil } // ldur w0, [x8, #-0x8]
+        let adrp = word(0)
+        let low = Int((adrp >> 29) & 3)
+        var pages = (Int((adrp >> 5) & 0x7FFFF) << 2) | low
+        if pages >= 1 << 20 { pages -= 1 << 21 }
+        let address = Int(pc & ~UInt(0xFFF)) + (pages << 12) + Int((word(1) >> 10) & 0xFFF)
+        return UnsafeRawPointer(bitPattern: address)
     }
 
     static let shared: CompatGraphAPI? = {
         let path = "/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph"
         guard let handle = dlopen(path, RTLD_LAZY),
               let current = dlsym(handle, "AGGraphGetCurrentAttribute"),
+              let keySlot = decodeKeySlot(current),
               let create = dlsym(handle, "AGCreateWeakAttribute"),
               let get = dlsym(handle, "AGWeakAttributeGetAttribute"),
               let invalidate = dlsym(handle, "AGGraphInvalidateValue") else { return nil }
         return CompatGraphAPI(
-            getCurrent: unsafeBitCast(current, to: GetCurrent.self),
             createWeak: unsafeBitCast(create, to: CreateWeak.self),
             getWeak: unsafeBitCast(get, to: GetWeak.self),
             invalidate: unsafeBitCast(invalidate, to: Invalidate.self),
             input: CompatGraphInputAPI(handle: handle),
-            clearUpdate: dlsym(handle, "AGGraphClearUpdate").map { unsafeBitCast($0, to: ClearUpdate.self) },
-            setUpdate: dlsym(handle, "AGGraphSetUpdate").map { unsafeBitCast($0, to: SetUpdate.self) },
-            frameLayoutVerified: verifyFrameLayout(current))
+            updateKeySlot: keySlot)
     }()
-
-    /// 核对 AGGraphGetCurrentAttribute+0x24 为 `ldp x9, x8, [x8, #0x60]`、+0x2c 为 `ldur w0, [x8, #-0x8]`。
-    private static func verifyFrameLayout(_ function: UnsafeMutableRawPointer) -> Bool {
-        let address = UInt(bitPattern: function) & ((1 << 39) - 1)
-        guard let code = UnsafeRawPointer(bitPattern: address) else { return false }
-        return code.load(fromByteOffset: 0x24, as: UInt32.self) == 0xA946_2109
-            && code.load(fromByteOffset: 0x2C, as: UInt32.self) == 0xB85F_8100
-    }
 }
 
 /// 让“动态界面”（带 @State、@Environment 等属性的 View）重算所需的入口。
