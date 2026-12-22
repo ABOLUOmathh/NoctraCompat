@@ -43,6 +43,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatSwiftUI18Scroll.swift"
   "$ROOT/Sources/SwiftCompat/CompatUIKit18.swift"
   "$ROOT/Sources/SwiftCompat/CompatMisc18.swift"
+  "$ROOT/Sources/SwiftCompat/CompatTabs18.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
