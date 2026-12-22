@@ -39,12 +39,17 @@ extension AsyncIteratorProtocol {
         }
     }
 
+    // 协议转发入口：Self 类型与见证表固定排在最后，带类型的错误缓冲区在它们之前，
+    // 与普通方法（错误缓冲区在最后）不同，因此显式声明缓冲区参数。
+    // iOS 16 上 Failure 一律视为 any Error；Failure 为 Never 时不会抛错，缓冲区不被访问。
     @_silgen_name("$sScI4next9isolation7ElementQzSgScA_pSgYi_tYa7FailureQzYKFTj")
-    public mutating func _compatThunkNext(isolation actor: isolated (any Actor)?) async throws(Failure) -> Element? {
+    public mutating func _compatThunkNext(isolation actor: isolated (any Actor)?,
+                                          _ errorOut: UnsafeMutableRawPointer) async throws -> Element? {
         do {
             return try await self.next()
         } catch {
-            throw error as! Failure
+            errorOut.initializeMemory(as: (any Error).self, to: error)
+            throw error
         }
     }
 }
