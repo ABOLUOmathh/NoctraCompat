@@ -28,7 +28,7 @@ static int g_fd = -1;
 static uint64_t g_start_ms;
 static _Atomic size_t g_bytes;
 static _Atomic uint64_t g_main_beat;
-static _Atomic int g_js_lines, g_exc_lines, g_seq;
+static _Atomic int g_js_lines, g_exc_lines, g_seq, g_ui_lines, g_front;
 #define DIAG_MAX_BYTES (4u << 20)
 
 static uint64_t now_ms(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000; }
@@ -143,7 +143,7 @@ static id on_exception(id e) {
 }
 
 // ---- JS 引擎与页面步骤 ----
-static IMP o_eval, o_evalURL, o_call, o_ctx, o_present, o_picker;
+static IMP o_eval, o_evalURL, o_call, o_ctx, o_present, o_picker, o_appear, o_action, o_picked, o_urls, o_suspend;
 
 static long text_len(id s) {
     return s && CFGetTypeID((CFTypeRef)s) == CFStringGetTypeID() ? (long)CFStringGetLength((CFStringRef)s) : -1;
@@ -203,6 +203,37 @@ static id h_picker(id s, SEL c, id types, BOOL copy) {
     return ((id (*)(id, SEL, id, BOOL))o_picker)(s, c, types, copy);
 }
 
+static int ui_ok(void) { return atomic_fetch_add(&g_ui_lines, 1) < 3000; }
+
+static void h_appear(id s, SEL c, BOOL animated) {
+    if (ui_ok()) diag("页面出现 %s", object_getClassName(s));
+    ((void (*)(id, SEL, BOOL))o_appear)(s, c, animated);
+}
+
+static BOOL h_action(id s, SEL c, SEL action, id target, id sender, id event) {
+    if (ui_ok()) diag("操作 %s -> %s", action ? sel_getName(action) : "?", target ? object_getClassName(target) : "(空)");
+    return ((BOOL (*)(id, SEL, SEL, id, id, id))o_action)(s, c, action, target, sender, event);
+}
+
+static void h_picked(id s, SEL c, id picker, id urls) {
+    diag("【导入】文件选择器返回 %ld 个文件", urls ? (long)CFArrayGetCount((CFArrayRef)urls) : 0L);
+    ((void (*)(id, SEL, id, id))o_picked)(s, c, picker, urls);
+    diag("【导入】文件回调处理完毕");
+}
+
+static void h_urls(id s, SEL c, id scene, id contexts) {
+    diag("【导入】从其他应用打开 %ld 个项目", contexts ? (long)CFSetGetCount((CFSetRef)contexts) : 0L);
+    ((void (*)(id, SEL, id, id))o_urls)(s, c, scene, contexts);
+    diag("【导入】打开回调处理完毕");
+}
+
+static void h_suspend(id s, SEL c) {
+    diag("【挂起】程序要求自己退到后台");
+    void *bt[32];
+    diag_frames(bt, backtrace(bt, 32));
+    ((void (*)(id, SEL))o_suspend)(s, c);
+}
+
 static void hook(const char *cls, const char *sel, IMP imp, IMP *old) {
     Class k = (Class)objc_getClass(cls);
     SEL name = sel_registerName(sel);
@@ -220,6 +251,8 @@ static void on_note(CFNotificationCenterRef c, void *o, CFStringRef name, const 
     (void)c; (void)o; (void)obj; (void)u;
     char b[128] = "";
     CFStringGetCString(name, b, sizeof b, kCFStringEncodingUTF8);
+    if (strstr(b, "DidBecomeActive")) atomic_store(&g_front, 1);
+    if (strstr(b, "DidEnterBackground")) atomic_store(&g_front, 0);
     diag("【状态】%s 内存=%lluMB 剩余=%zuMB", b, footprint_mb(), os_proc_available_memory() >> 20);
 }
 
@@ -233,7 +266,8 @@ static void *sampler(void *x) {
         usleep(100000);
         uint64_t m = footprint_mb(), t = now_ms();
         uint64_t d = m > last ? m - last : last - m;
-        if (d >= 15 || t - last_t >= 10000) {
+        // 前台每秒记一次，进程被强制结束时可以看出最后存活的时刻
+        if (d >= 15 || t - last_t >= (atomic_load(&g_front) ? 1000 : 10000)) {
             diag("内存=%lluMB 剩余=%zuMB", m, os_proc_available_memory() >> 20);
             last = m;
             last_t = t;
@@ -302,9 +336,18 @@ static void compat_diag_init(void) {
     hook("UIViewController", "presentViewController:animated:completion:", (IMP)h_present, &o_present);
     hook("UIDocumentPickerViewController", "initForOpeningContentTypes:asCopy:", (IMP)h_picker, &o_picker);
 
+    hook("UIViewController", "viewDidAppear:", (IMP)h_appear, &o_appear);
+    hook("UIApplication", "sendAction:to:from:forEvent:", (IMP)h_action, &o_action);
+    hook("UIApplication", "suspend", (IMP)h_suspend, &o_suspend);
+    hook("Rex.RexModuleManagementViewController", "documentPicker:didPickDocumentsAtURLs:", (IMP)h_picked, &o_picked);
+    hook("Rex.RexSceneDelegate", "scene:openURLContexts:", (IMP)h_urls, &o_urls);
+    diag("诊断功能已就绪 v2");
+
     CFStringRef names[] = {CFSTR("UIApplicationDidReceiveMemoryWarningNotification"),
                            CFSTR("UIApplicationWillTerminateNotification"),
                            CFSTR("UIApplicationDidEnterBackgroundNotification"),
+                           CFSTR("UIApplicationWillResignActiveNotification"),
+                           CFSTR("UIApplicationWillEnterForegroundNotification"),
                            CFSTR("UIApplicationDidBecomeActiveNotification")};
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
         CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &g_fd, on_note, names[i], NULL,
