@@ -16,8 +16,6 @@
 TAIL_FWD _swift_conformsToProtocol2, _swift_conformsToProtocol
 TAIL_FWD _swift_getOpaqueTypeConformance2, _swift_getOpaqueTypeConformance
 TAIL_FWD _swift_getOpaqueTypeMetadata2, _swift_getOpaqueTypeMetadata
-TAIL_FWD _swift_getTypeByMangledNameInContext2, _swift_getTypeByMangledNameInContext
-TAIL_FWD _swift_getTypeByMangledNameInContextInMetadataState2, _swift_getTypeByMangledNameInContextInMetadataState
 
 // ============================================================================
 // 2. libswiftCore 11 个 Array<AnyObject> / ContiguousArray<AnyObject> 特化符号

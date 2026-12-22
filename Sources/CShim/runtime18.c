@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <stdint.h>
 #include <string.h>
+#include <os/lock.h>
 
 extern const void *ios16compat_error_metadata(void);
 extern const char compat_error_self_witness[] __asm__("_$ss5ErrorWS");
@@ -117,4 +118,94 @@ __attribute__((used)) const void *ios16compat_style_resolved_type(const void *wt
         args = (const void *const *)type + 2;
     }
     return by_name((const char *)s, (size_t)(e - s), ctx, args);
+}
+
+// ---- 类型名中的 ObjC 协议引用（类别 0x0C，Swift 5.9+）----
+// iOS 16 运行时不认识该类别并返回空类型。引用记录里附带传统写法（So<长度><名字>_p），
+// 展开成传统写法后再交给系统。其他相对引用随之重新计算，因此缓冲区须与应用映像相距 2GB 以内。
+static char name_pool[96 * 1024];
+static size_t name_used;
+static struct { const char *src, *out; size_t len; } name_cache[512];
+static unsigned name_count;
+static os_unfair_lock name_lock = OS_UNFAIR_LOCK_INIT;
+
+static const char *expand_name(const char *src, size_t *len) {
+    const unsigned char *s = (const unsigned char *)src;
+    size_t n = *len, i = 0;
+    int found = 0;
+    for (; i < n; i += (s[i] >= 1 && s[i] <= 0x17) ? 5 : (s[i] >= 0x18 && s[i] <= 0x1f) ? 9 : 1)
+        if (s[i] == 0x0c) { found = 1; break; }
+    if (!found) return src;
+
+    os_unfair_lock_lock(&name_lock);
+    for (unsigned k = 0; k < name_count; k++)
+        if (name_cache[k].src == src) {
+            *len = name_cache[k].len;
+            const char *hit = name_cache[k].out;
+            os_unfair_lock_unlock(&name_lock);
+            return hit;
+        }
+    char *out = name_pool + name_used;
+    size_t cap = sizeof name_pool - name_used, w = 0;
+    for (i = 0; i < n;) {
+        if (w + 256 > cap) goto fail;
+        if (s[i] >= 1 && s[i] <= 0x17) {
+            int32_t rel;
+            memcpy(&rel, s + i + 1, 4);
+            const char *target = src + i + 1 + rel;
+            if (s[i] == 0x0c) {
+                const int32_t *rec = (const int32_t *)target;
+                const char *legacy = (const char *)&rec[1] + rec[1];
+                size_t l = strlen(legacy);
+                if (l > 2 && !memcmp(legacy + l - 2, "_p", 2)) l -= 2;
+                if (l > 200) goto fail;
+                memcpy(out + w, legacy, l);
+                w += l;
+            } else {
+                intptr_t d = target - (out + w + 1);
+                if (d != (int32_t)d) goto fail;
+                rel = (int32_t)d;
+                out[w] = (char)s[i];
+                memcpy(out + w + 1, &rel, 4);
+                w += 5;
+            }
+            i += 5;
+        } else if (s[i] >= 0x18 && s[i] <= 0x1f) {
+            memcpy(out + w, s + i, 9);
+            w += 9;
+            i += 9;
+        } else {
+            out[w++] = (char)s[i++];
+        }
+    }
+    out[w] = 0;
+    if (name_count < sizeof name_cache / sizeof *name_cache) {
+        name_cache[name_count].src = src;
+        name_cache[name_count].out = out;
+        name_cache[name_count++].len = w;
+    }
+    name_used += (w + 8) & ~(size_t)7;
+    os_unfair_lock_unlock(&name_lock);
+    *len = w;
+    return out;
+fail:
+    os_unfair_lock_unlock(&name_lock);
+    return src;
+}
+
+__attribute__((used, visibility("default")))
+const void *swift_getTypeByMangledNameInContext2(const char *name, size_t len, const void *context, const void *const *args) {
+    static const void *(*real)(const char *, size_t, const void *, const void *const *);
+    if (!real) real = swiftcore_sym("swift_getTypeByMangledNameInContext");
+    name = expand_name(name, &len);
+    return real(name, len, context, args);
+}
+
+__attribute__((used, visibility("default")))
+const void *swift_getTypeByMangledNameInContextInMetadataState2(size_t state, const char *name, size_t len,
+                                                               const void *context, const void *const *args) {
+    static const void *(*real)(size_t, const char *, size_t, const void *, const void *const *);
+    if (!real) real = swiftcore_sym("swift_getTypeByMangledNameInContextInMetadataState");
+    name = expand_name(name, &len);
+    return real(state, name, len, context, args);
 }
