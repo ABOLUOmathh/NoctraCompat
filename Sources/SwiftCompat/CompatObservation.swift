@@ -28,6 +28,7 @@ private struct CompatGraphAPI {
     let createWeak: CreateWeak
     let getWeak: GetWeak
     let invalidate: Invalidate
+    let input: CompatGraphInputAPI?
 
     static let shared: CompatGraphAPI? = {
         let path = "/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph"
@@ -40,8 +41,104 @@ private struct CompatGraphAPI {
             getCurrent: unsafeBitCast(current, to: GetCurrent.self),
             createWeak: unsafeBitCast(create, to: CreateWeak.self),
             getWeak: unsafeBitCast(get, to: GetWeak.self),
-            invalidate: unsafeBitCast(invalidate, to: Invalidate.self))
+            invalidate: unsafeBitCast(invalidate, to: Invalidate.self),
+            input: CompatGraphInputAPI(handle: handle))
     }()
+}
+
+/// 让“动态界面”（带 @State、@Environment 等属性的 View）重算所需的入口。
+///
+/// iOS 16 的 DynamicBody 只有在输入值或动态属性变化时才执行 body，单独把节点标记失效会被跳过。
+/// 这里在节点与其输入之间插入一个系统自带的“可替换间接节点”：每次替换来源都会把下游的输入标记为已变化，
+/// 而读到的值不变，@State 等状态也不受影响。
+private struct CompatGraphInputAPI {
+    // C 侧返回 {type, body} 两个指针；NSRange 同为两个 64 位整数的 C 结构体，返回方式相同
+    typealias GetInfo = @convention(c) (UInt32) -> NSRange
+    typealias GetSubgraph = @convention(c) (UInt32) -> UnsafeRawPointer?
+    typealias CurrentSubgraph = @convention(c) () -> UnsafeRawPointer?
+    typealias SetSubgraph = @convention(c) (UnsafeRawPointer?) -> Void
+    typealias CreateIndirect = @convention(c) (UInt32) -> UInt32
+    typealias CreateOffset = @convention(c) (UInt32, UInt32) -> UInt32
+    typealias SetIndirect = @convention(c) (UInt32, UInt32) -> Void
+
+    let getInfo: GetInfo
+    let getSubgraph: GetSubgraph
+    let currentSubgraph: CurrentSubgraph
+    let setSubgraph: SetSubgraph
+    let createIndirect: CreateIndirect
+    let createOffset: CreateOffset
+    let setIndirect: SetIndirect
+
+    init?(handle: UnsafeMutableRawPointer) {
+        guard let info = dlsym(handle, "AGGraphGetAttributeInfo"),
+              let subgraph = dlsym(handle, "AGGraphGetAttributeSubgraph"),
+              let current = dlsym(handle, "AGSubgraphGetCurrent"),
+              let set = dlsym(handle, "AGSubgraphSetCurrent"),
+              let indirect = dlsym(handle, "AGGraphCreateIndirectAttribute"),
+              let offset = dlsym(handle, "AGGraphCreateOffsetAttribute"),
+              let setSource = dlsym(handle, "AGGraphSetIndirectAttribute") else { return nil }
+        getInfo = unsafeBitCast(info, to: GetInfo.self)
+        getSubgraph = unsafeBitCast(subgraph, to: GetSubgraph.self)
+        currentSubgraph = unsafeBitCast(current, to: CurrentSubgraph.self)
+        setSubgraph = unsafeBitCast(set, to: SetSubgraph.self)
+        createIndirect = unsafeBitCast(indirect, to: CreateIndirect.self)
+        createOffset = unsafeBitCast(offset, to: CreateOffset.self)
+        setIndirect = unsafeBitCast(setSource, to: SetIndirect.self)
+    }
+
+    /// DynamicBody 节点中保存输入编号的位置；不是 DynamicBody 或结构与预期不符时返回 nil。
+    func inputSlot(of attribute: UInt32) -> UnsafeMutablePointer<UInt32>? {
+        let info = getInfo(attribute)
+        guard let type = UnsafeRawPointer(bitPattern: info.location),
+              let body = UnsafeMutableRawPointer(bitPattern: info.length),
+              let metadata = type.load(as: UnsafeRawPointer?.self),
+              metadata.load(as: UInt.self) == 0x200, // struct 元数据
+              let descriptor = metadata.load(fromByteOffset: 8, as: UnsafeRawPointer?.self)
+        else { return nil }
+        let nameField = descriptor + 8
+        let name = nameField + Int(nameField.load(as: Int32.self))
+        guard strcmp(name.assumingMemoryBound(to: CChar.self), "DynamicBody") == 0 else { return nil }
+        // 字段依次为 accessor(0x30) container(0x34) phase(0x38) links(0x3c) resetSeed(0x40)
+        let offset = Int(metadata.load(fromByteOffset: 0x34, as: UInt32.self))
+        guard offset < 64, offset % 4 == 0 else { return nil }
+        return (body + offset).assumingMemoryBound(to: UInt32.self)
+    }
+}
+
+/// 已插入的间接节点，按界面节点的弱引用保存（弱引用带序号，节点编号被复用也不会混淆）。只在主线程使用。
+private enum CompatInputSwitch {
+    struct Entry {
+        let indirect: UInt32
+        let source: UInt32
+        let alternate: UInt32
+    }
+    static var entries: [UInt64: Entry] = [:]
+    static var cleanupLimit = 512
+
+    static func markInputChanged(_ attribute: UInt32, weak: UInt64, api: CompatGraphAPI) {
+        guard let input = api.input, let slot = input.inputSlot(of: attribute) else { return }
+        if let entry = entries[weak], slot.pointee == entry.indirect {
+            // 先换到别的位置再换回来：值不变，但下游输入被标记为已变化
+            input.setIndirect(entry.indirect, entry.alternate)
+            input.setIndirect(entry.indirect, entry.source)
+            return
+        }
+        guard let subgraph = input.getSubgraph(attribute) else { return }
+        let source = slot.pointee
+        guard source != CompatGraphAPI.none, source != 0 else { return }
+        let previous = input.currentSubgraph()
+        input.setSubgraph(subgraph)
+        let alternate = input.createOffset(source, 1)
+        let indirect = input.createIndirect(source)
+        input.setSubgraph(previous)
+        if entries.count >= cleanupLimit {
+            entries = entries.filter { api.getWeak($0.key) != CompatGraphAPI.none }
+            cleanupLimit = max(512, entries.count * 2)
+        }
+        entries[weak] = Entry(indirect: indirect, source: source, alternate: alternate)
+        // 新接入的输入在下一次更新时视为已变化
+        slot.pointee = indirect
+    }
 }
 
 /// 记录“哪个界面节点读过哪个属性”。节点用弱引用保存，界面销毁后自动失效。
@@ -71,7 +168,9 @@ private final class CompatObservationStorage: @unchecked Sendable {
             guard let api = CompatGraphAPI.shared else { return }
             for weak in pending {
                 let attribute = api.getWeak(weak)
-                if attribute != CompatGraphAPI.none { api.invalidate(attribute) }
+                guard attribute != CompatGraphAPI.none else { continue }
+                CompatInputSwitch.markInputChanged(attribute, weak: weak, api: api)
+                api.invalidate(attribute)
             }
         }
     }
