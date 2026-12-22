@@ -33,6 +33,9 @@ private struct CompatGraphAPI {
     let input: CompatGraphInputAPI?
     let clearUpdate: ClearUpdate?
     let setUpdate: SetUpdate?
+    /// AGGraphGetCurrentAttribute 的指令与 iOS 16.3 反汇编一致（帧栈位于 update+0x60/+0x68）。
+    /// 只有核对通过，才在去掉“暂不更新”标记前检查帧栈是否为空；否则不走这条路径。
+    let frameLayoutVerified: Bool
 
     /// 正在计算的界面节点。SwiftUI 计算 body 时会把当前更新标记为“暂不更新”（指针最低位置 1），
     /// 此时 AGGraphGetCurrentAttribute 返回空；这里临时去掉标记读取，再原样恢复。
@@ -45,7 +48,19 @@ private struct CompatGraphAPI {
             set(saved)
             return direct
         }
-        set(UnsafeRawPointer(bitPattern: bits & ~UInt(1)))
+        // 后台线程等场合可能带着标记但没有正在计算的节点（帧栈为空）：
+        // 此时系统函数会读取空栈的最后一项而崩溃，必须先检查。
+        guard frameLayoutVerified, let update = UnsafeRawPointer(bitPattern: bits & ~UInt(1)) else {
+            set(saved)
+            return direct
+        }
+        let frames = update.load(fromByteOffset: 0x60, as: UInt.self)
+        let count = update.load(fromByteOffset: 0x68, as: UInt.self)
+        guard frames != 0, count != 0 else {
+            set(saved)
+            return direct
+        }
+        set(update)
         let attribute = getCurrent()
         set(saved)
         return attribute
@@ -65,8 +80,17 @@ private struct CompatGraphAPI {
             invalidate: unsafeBitCast(invalidate, to: Invalidate.self),
             input: CompatGraphInputAPI(handle: handle),
             clearUpdate: dlsym(handle, "AGGraphClearUpdate").map { unsafeBitCast($0, to: ClearUpdate.self) },
-            setUpdate: dlsym(handle, "AGGraphSetUpdate").map { unsafeBitCast($0, to: SetUpdate.self) })
+            setUpdate: dlsym(handle, "AGGraphSetUpdate").map { unsafeBitCast($0, to: SetUpdate.self) },
+            frameLayoutVerified: verifyFrameLayout(current))
     }()
+
+    /// 核对 AGGraphGetCurrentAttribute+0x24 为 `ldp x9, x8, [x8, #0x60]`、+0x2c 为 `ldur w0, [x8, #-0x8]`。
+    private static func verifyFrameLayout(_ function: UnsafeMutableRawPointer) -> Bool {
+        let address = UInt(bitPattern: function) & ((1 << 39) - 1)
+        guard let code = UnsafeRawPointer(bitPattern: address) else { return false }
+        return code.load(fromByteOffset: 0x24, as: UInt32.self) == 0xA946_2109
+            && code.load(fromByteOffset: 0x2C, as: UInt32.self) == 0xB85F_8100
+    }
 }
 
 /// 让“动态界面”（带 @State、@Environment 等属性的 View）重算所需的入口。
