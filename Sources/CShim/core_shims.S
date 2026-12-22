@@ -460,6 +460,15 @@ DEF_SWIFT_RR_REG 26
 DEF_SWIFT_RR_REG 27
 DEF_SWIFT_RR_REG 28
 
+// _ArrayBuffer<AnyObject>._copyContents(initializing:)
+//     入参: x0/x1 = 目标缓冲区, x2 = self -> 通用版: x3 = Element.self
+.section __TEXT,__text,regular,pure_instructions
+.globl _$ss12_ArrayBufferV13_copyContents12initializings16IndexingIteratorVyAByxGG_SitSryxG_tFyXl_Ts5
+.p2align 2
+_$ss12_ArrayBufferV13_copyContents12initializings16IndexingIteratorVyAByxGG_SitSryxG_tFyXl_Ts5:
+    LOAD_GLOBAL x3, _g_anyobject_meta
+    b _$ss12_ArrayBufferV13_copyContents12initializings16IndexingIteratorVyAByxGG_SitSryxG_tF
+
 // ============================================================================
 // Swift 6 静态对象（iOS 18+）
 // ============================================================================

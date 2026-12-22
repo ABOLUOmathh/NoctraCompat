@@ -291,7 +291,7 @@ extension String {
     }
 }
 
-// MARK: ContiguousArray<AnyObject> / _ArrayBuffer<AnyObject> 特化
+// MARK: ContiguousArray<AnyObject> 特化
 
 extension ContiguousArray where Element == AnyObject {
     @_silgen_name("$ss15ContiguousArrayV20_reserveCapacityImpl07minimumD013growForAppendySi_SbtFyXl_Ts5")
@@ -299,22 +299,6 @@ extension ContiguousArray where Element == AnyObject {
         let target = growForAppend && minimumCapacity > capacity
             ? Swift.max(minimumCapacity, capacity * 2) : minimumCapacity
         reserveCapacity(target)
-    }
-}
-
-extension _ArrayBuffer where Element == AnyObject {
-    @_silgen_name("$ss12_ArrayBufferV13_copyContents12initializings16IndexingIteratorVyAByxGG_SitSryxG_tFyXl_Ts5")
-    public __consuming func _compatCopyContents(
-        initializing buffer: UnsafeMutableBufferPointer<AnyObject>
-    ) -> (IndexingIterator<_ArrayBuffer<AnyObject>>, Int) {
-        var iterator = makeIterator()
-        guard let base = buffer.baseAddress else { return (iterator, 0) }
-        var n = 0
-        while n < buffer.count, let element = iterator.next() {
-            (base + n).initialize(to: element)
-            n += 1
-        }
-        return (iterator, n)
     }
 }
 
