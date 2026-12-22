@@ -138,24 +138,3 @@ extension PHPickerConfiguration {
         @_silgen_name("$s8PhotosUI21PHPickerConfigurationV26edgesWithoutContentMarginsSo21NSDirectionalRectEdgeVvs") set {}
     }
 }
-
-// MARK: 与 UIKit trait 互通的 SwiftUI 环境值
-
-@available(iOS 18.0, *)
-public protocol CompatUITraitBridgedEnvironmentKey: EnvironmentKey {
-    static func read(from traitCollection: UITraitCollection) -> Value
-    static func write(to mutableTraits: inout any UIMutableTraits, value: Value)
-}
-
-private func compatRead<K: EnvironmentKey>(_ e: EnvironmentValues, _ key: K.Type) -> K.Value { e[key] }
-private func compatWrite<K: EnvironmentKey>(_ e: inout EnvironmentValues, _ key: K.Type, _ v: K.Value) { e[key] = v }
-
-@available(iOS 18.0, *)
-extension EnvironmentValues {
-    public subscript<K: CompatUITraitBridgedEnvironmentKey>(_compat key: K.Type) -> K.Value {
-        @_silgen_name("$s7SwiftUI17EnvironmentValuesVy5ValueQzxmcAA014UITraitBridgedC3KeyRzluig")
-        get { compatRead(self, key) }
-        @_silgen_name("$s7SwiftUI17EnvironmentValuesVy5ValueQzxmcAA014UITraitBridgedC3KeyRzluis")
-        set { compatWrite(&self, key, newValue) }
-    }
-}

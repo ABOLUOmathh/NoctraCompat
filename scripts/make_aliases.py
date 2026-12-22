@@ -10,6 +10,7 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatUITraitBridgedEnvironmentKey", "SwiftUI.UITraitBridgedEnvironmentKey"),
     ("NoctraCompat.CompatControlCenter", "WidgetKit.ControlCenter"),
     ("NoctraCompat.CompatControlInfo", "WidgetKit.ControlInfo"),
     ("NoctraCompat.CompatAppDistributor", "MarketplaceKit.AppDistributor"),
