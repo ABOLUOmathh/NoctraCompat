@@ -39,6 +39,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatRangeSet.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUI18Core.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUI18Scroll.swift"
+  "$ROOT/Sources/SwiftCompat/CompatUIKit18.swift"
 )
 
 xcrun --sdk iphoneos swiftc \

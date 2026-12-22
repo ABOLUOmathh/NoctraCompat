@@ -491,3 +491,22 @@ _$ss20__StaticArrayStorageCN:
 .p2align 2
 _$s7SwiftUI11ControlSizeO10extraLargeyA2CmFWC:
     .long 3
+
+// void ios16compat_call_resolve(result, env, style, type, witnessTable, fn)
+// 按 Swift 协议方法约定调用 resolve(in:)：x8=返回缓冲区 x0=环境 x20=self x1=类型 x2=协议表
+.section __TEXT,__text,regular,pure_instructions
+.globl _ios16compat_call_resolve
+.p2align 2
+_ios16compat_call_resolve:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    stp x20, x21, [sp, #16]
+    mov x8, x0
+    mov x0, x1
+    mov x20, x2
+    mov x1, x3
+    mov x2, x4
+    blr x5
+    ldp x20, x21, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret

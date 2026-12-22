@@ -111,6 +111,8 @@ TYPE_MAP = [
     ("NoctraCompat.CompatSpring", "SwiftUI.Spring"),
     ("NoctraCompat.CompatTips", "TipKit.Tips"),
     ("NoctraCompat.CompatTip", "TipKit.Tip"),
+    ("NoctraCompat.CompatUITrait", "UIKit.UITrait"),
+    ("NoctraCompat.CompatAutomaticSymbolEffect", "Symbols.AutomaticSymbolEffect"),
 ]
 
 # 方法/标签还原规则
@@ -140,6 +142,8 @@ NAME_FIXUPS = [
     ("(extension in NoctraCompat):__C.NSURLSessionConfiguration.", "(extension in Network):__C.NSURLSessionConfiguration."),
     ("(extension in NoctraCompat):__C.UIPresentationController.", "(extension in UIKit):__C.UIPresentationController."),
     ("(extension in NoctraCompat):__C.UITraitCollection.", "(extension in UIKit):__C.UITraitCollection."),
+    ("(extension in NoctraCompat):__C.UIWindowScene.", "(extension in UIKit):__C.UIWindowScene."),
+    ("(extension in NoctraCompat):UIKit.", "(extension in UIKit):UIKit."),
     ("(extension in NoctraCompat):__C.UIViewController.", "(extension in UIKit):__C.UIViewController."),
     ("(extension in NoctraCompat):__C.UIImageView.", "(extension in UIKit):__C.UIImageView."),
     ("(extension in NoctraCompat):__C.UIView.", "(extension in UIKit):__C.UIView."),

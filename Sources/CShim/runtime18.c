@@ -65,3 +65,56 @@ static void compat_fill_static_array_class(void) {
     uint32_t size = *(const uint32_t *)(src + 56), point = *(const uint32_t *)(src + 60);
     if (point == 16 && size <= 512) memcpy(compat_static_array_block, src - point, size);
 }
+
+// ---- 应用自定义颜色样式：从协议实现记录中找 resolve(in:) 与 Resolved 类型 ----
+// iOS 16 的 ShapeStyle 没有这两项要求，对应的要求描述符为空；实现指针最低位为 1 的是关联类型。
+static const char *rel_direct(const int32_t *p) { return *p ? (const char *)p + *p : 0; }
+
+static const char *style_witness(const void *wtable, int want_type) {
+    const int32_t *c = *(const int32_t *const *)wtable;
+    if (!c) return 0;
+    uint32_t flags = (uint32_t)c[3];
+    const int32_t *p = c + 4;
+    if (flags & (1u << 6)) p += 1;                 // 追溯一致性的上下文
+    p += ((flags >> 8) & 0xff) * 3;                // 条件要求
+    p += ((flags >> 24) & 0xff) * 0;               // 条件包展开（iOS 16 之后才有，应用中未使用）
+    if (!(flags & (1u << 16))) return 0;           // 无弹性协议实现
+    uint32_t n = (uint32_t)*p++;
+    for (uint32_t i = 0; i < n; i++, p += 2) {
+        int32_t r = p[0];
+        const void *req = 0;
+        if (r) {
+            const char *t = (const char *)p + (r & ~1);
+            req = (r & 1) ? *(const void *const *)t : (const void *)t;
+        }
+        if (req) continue;
+        const char *impl = rel_direct(&p[1]);
+        if (!impl) continue;
+        int is_type = (int)((uintptr_t)impl & 1);
+        if (is_type == want_type) {
+            impl -= is_type;
+            // 关联一致性的实现也带类型标记，以 0xff 07 开头
+            if (is_type && (unsigned char)impl[0] == 0xff) continue;
+            return impl;
+        }
+    }
+    return 0;
+}
+
+__attribute__((used)) const void *ios16compat_style_resolver(const void *wtable) { return style_witness(wtable, 0); }
+
+__attribute__((used)) const void *ios16compat_style_resolved_type(const void *wtable, const void *type) {
+    static const void *(*by_name)(const char *, size_t, const void *, const void *const *);
+    const unsigned char *s = (const unsigned char *)style_witness(wtable, 1), *e = s;
+    if (!s) return 0;
+    while (*e) e += (*e >= 1 && *e <= 0x17) ? 5 : (*e >= 0x18 && *e <= 0x1f) ? 9 : 1;
+    if (!by_name) by_name = swiftcore_sym("swift_getTypeByMangledNameInContext");
+    uint64_t kind = *(const uint64_t *)type;
+    const void *ctx = 0;
+    const void *const *args = 0;
+    if (kind == 0x200 || kind == 0x201) {          // 结构体 / 枚举
+        ctx = ((const void *const *)type)[1];
+        args = (const void *const *)type + 2;
+    }
+    return by_name((const char *)s, (size_t)(e - s), ctx, args);
+}
