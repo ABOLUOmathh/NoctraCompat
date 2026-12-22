@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <dispatch/dispatch.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CGGeometry.h>
 #include <os/log.h>
 #include <os/lock.h>
 #include <objc/runtime.h>
@@ -128,6 +129,51 @@ static void compat_noop_0(id self, SEL _cmd) {}
 static void compat_noop_1(id self, SEL _cmd, id a) {}
 static void compat_noop_bool(id self, SEL _cmd, signed char b) {}
 static void compat_noop_long(id self, SEL _cmd, long v) {}
+
+// UISheetPresentationController.Detent.identifier（iOS 16+）。Rex 的面板背景会读取它判断是否为全高档位；
+// iOS 15 只有中、大两档（自定义档位已改用大档），按系统档位返回对应标识。
+static id compat_detent_identifier(id self, SEL _cmd) {
+    Class cls = object_getClass(self);
+    SEL medium = sel_registerName("mediumDetent");
+    int isMedium = 0;
+    if (class_respondsToSelector(object_getClass((id)cls), medium)) {
+        id m = ((id (*)(id, SEL))objc_msgSend)((id)cls, medium);
+        isMedium = self == m || ((signed char (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("isEqual:"), m);
+    }
+    const char *name = isMedium ? "UISheetPresentationControllerDetentIdentifierMedium"
+                                : "UISheetPresentationControllerDetentIdentifierLarge";
+    id *value = (id *)dlsym(RTLD_DEFAULT, name);
+    if (value && *value) return *value;
+    return isMedium ? (id)CFSTR("com.apple.UIKit.medium") : (id)CFSTR("com.apple.UIKit.large");
+}
+
+// UIView.anchorPoint（iOS 16+）：转到图层的同名属性
+static CGPoint compat_view_anchor(id self, SEL _cmd) {
+    id layer = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("layer"));
+    return ((CGPoint (*)(id, SEL))objc_msgSend)(layer, sel_registerName("anchorPoint"));
+}
+static void compat_view_set_anchor(id self, SEL _cmd, CGPoint p) {
+    id layer = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("layer"));
+    ((void (*)(id, SEL, CGPoint))objc_msgSend)(layer, sel_registerName("setAnchorPoint:"), p);
+}
+
+// MLMultiArray getBytesWithHandler:（iOS 15.4+）：用 dataPointer 和各维步长算出范围
+static void compat_ml_get_bytes(id self, SEL _cmd, void (^handler)(const void *, long)) {
+    if (!handler) return;
+    id shape = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("shape"));
+    id strides = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("strides"));
+    long type = ((long (*)(id, SEL))objc_msgSend)(self, sel_registerName("dataType"));
+    const void *bytes = ((void *(*)(id, SEL))objc_msgSend)(self, sel_registerName("dataPointer"));
+    long n = shape ? (long)CFArrayGetCount((CFArrayRef)shape) : 0, last = 0;
+    for (long i = 0; i < n; i++) {
+        long d = 0, st = 0;
+        CFNumberGetValue((CFNumberRef)CFArrayGetValueAtIndex((CFArrayRef)shape, i), kCFNumberLongType, &d);
+        CFNumberGetValue((CFNumberRef)CFArrayGetValueAtIndex((CFArrayRef)strides, i), kCFNumberLongType, &st);
+        if (d <= 0) { last = -1; break; }
+        last += (d - 1) * st;
+    }
+    handler(bytes, n && last >= 0 ? (last + 1) * ((type & 0xFFFF) / 8) : 0);
+}
 extern id objc_autorelease(id obj);
 static id compat_ret_nil(id self, SEL _cmd) { return nil; }
 static id compat_tc_with_dynamic_range(id self, SEL _cmd, long range) {
@@ -447,6 +493,27 @@ static void compat_install_objc_selectors(void) {
     Class sheetCls = objc_getClass("UISheetPresentationController");
     if (sheetCls) {
         class_addMethod(sheetCls, sel_registerName("invalidateDetents"), (IMP)compat_noop_0, "v@:");
+    }
+    Class detentCls = objc_getClass("UISheetPresentationControllerDetent");
+    if (detentCls) {
+        class_addMethod(detentCls, sel_registerName("identifier"), (IMP)compat_detent_identifier, "@@:");
+    }
+    if (viewCls) {
+        class_addMethod(viewCls, sel_registerName("anchorPoint"), (IMP)compat_view_anchor, "{CGPoint=dd}@:");
+        class_addMethod(viewCls, sel_registerName("setAnchorPoint:"), (IMP)compat_view_set_anchor, "v@:{CGPoint=dd}");
+    }
+    if (bbiCls) {
+        class_addMethod(bbiCls, sel_registerName("isHidden"), (IMP)compat_ret_no, "c@:");
+        class_addMethod(bbiCls, sel_registerName("setHidden:"), (IMP)compat_noop_bool, "v@:c");
+    }
+    Class pageCls = objc_getClass("UIPageControl");
+    if (pageCls) {
+        class_addMethod(pageCls, sel_registerName("direction"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(pageCls, sel_registerName("setDirection:"), (IMP)compat_noop_long, "v@:q");
+    }
+    Class mlArrCls = objc_getClass("MLMultiArray");
+    if (mlArrCls) {
+        class_addMethod(mlArrCls, sel_registerName("getBytesWithHandler:"), (IMP)compat_ml_get_bytes, "v@:@?");
     }
     Class scrCls = objc_getClass("UIScreen");
     if (scrCls) {
