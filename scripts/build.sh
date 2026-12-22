@@ -18,6 +18,8 @@ xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$S
   -O2 -fPIC -c "$ROOT/Sources/CShim/core_shims.S" -o "$BUILD/core_shims.o"
 xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" \
   -O2 -fPIC -c "$ROOT/Sources/CShim/runtime18.c" -o "$BUILD/runtime18.o"
+xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" \
+  -O2 -fPIC -c "$ROOT/Sources/CShim/diag18.c" -o "$BUILD/diag18.o"
 
 echo "==> [2/5] 编译 Swift 兼容层 (arm64-apple-ios16.0, library-evolution)"
 SWIFT_SRCS=(
@@ -77,6 +79,7 @@ xcrun --sdk iphoneos swiftc \
   "$BUILD/runtime.o" \
   "$BUILD/core_shims.o" \
   "$BUILD/runtime18.o" \
+  "$BUILD/diag18.o" \
   "$BUILD/SwiftCompat.o" \
   "$BUILD/fallback.o" \
   -Xlinker -install_name -Xlinker "@rpath/libiOS16Compat.dylib" \
