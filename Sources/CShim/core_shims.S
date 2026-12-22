@@ -508,3 +508,20 @@ _ios16compat_call_resolve:
     ldp x20, x21, [sp, #16]
     ldp x29, x30, [sp], #32
     ret
+
+// 新增枚举项的编号常量：iOS 16 的枚举里没有这些项，指向最接近的已有项或永不匹配的编号
+.section __TEXT,__const
+.p2align 2
+.globl "_$s8PhotosUI21PHPickerConfigurationV9SelectionO10continuousyA2EmFWC"
+"_$s8PhotosUI21PHPickerConfigurationV9SelectionO10continuousyA2EmFWC":
+    .long 0
+.globl "_$s8PhotosUI21PHPickerConfigurationV9SelectionO20continuousAndOrderedyA2EmFWC"
+"_$s8PhotosUI21PHPickerConfigurationV9SelectionO20continuousAndOrderedyA2EmFWC":
+    .long 1
+.globl "_$s10Foundation8CalendarV9ComponentO11isLeapMonthyA2EmFWC"
+"_$s10Foundation8CalendarV9ComponentO11isLeapMonthyA2EmFWC":
+    .long 0
+.globl "_$s7Network6NWPathV17UnsatisfiedReasonO11vpnInactiveyA2EmFWC"
+"_$s7Network6NWPathV17UnsatisfiedReasonO11vpnInactiveyA2EmFWC":
+    .long 0xff
+.text

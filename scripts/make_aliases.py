@@ -10,6 +10,11 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatControlCenter", "WidgetKit.ControlCenter"),
+    ("NoctraCompat.CompatControlInfo", "WidgetKit.ControlInfo"),
+    ("NoctraCompat.CompatAppDistributor", "MarketplaceKit.AppDistributor"),
+    ("NoctraCompat.CompatAccessibilityAnnouncement", "Accessibility.AccessibilityNotification.Announcement"),
+    ("NoctraCompat.Compat_AccessibilityNotifications", "Accessibility._AccessibilityNotifications"),
     ("NoctraCompat.CompatImageDynamicRange", "SwiftUI.Image.DynamicRange"),
     ("NoctraCompat.CompatKeyEquivalentBox", "SwiftUI.KeyEquivalent"),
     ("NoctraCompat.CompatColorResource", "DeveloperToolsSupport.ColorResource"),
@@ -208,7 +213,7 @@ def canonical_loose(s: str) -> str:
     s = s.replace("(extension in _AppIntents_SwiftUI):", "")
     s = s.replace("(extension in Vision):", "")
     # 忽略协议遵循描述符/见证表末尾的 " in <Module>" 归属模块名
-    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency|Translation|_Translation_SwiftUI|WidgetKit|AppIntents|_AppIntents_SwiftUI|Vision|Swift|Dispatch)$", "", s)
+    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency|Translation|_Translation_SwiftUI|WidgetKit|AppIntents|_AppIntents_SwiftUI|Vision|Swift|Dispatch|DeveloperToolsSupport|Accessibility|MarketplaceKit)$", "", s)
     s = s.replace("CoreFoundation.CGFloat", "CoreGraphics.CGFloat")
     s = s.replace("CoreFoundation.CGPoint", "CoreGraphics.CGPoint")
     s = s.replace("CoreFoundation.CGSize", "CoreGraphics.CGSize")
