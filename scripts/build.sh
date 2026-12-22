@@ -15,6 +15,8 @@ echo "==> [1/5] 编译 C/ASM 底层兼容垫片 (arm64-apple-ios15.0)"
 xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -isysroot "$SDK" \
   -O2 -fPIC -c "$ROOT/Sources/CShim/runtime.c" -o "$BUILD/runtime.o"
 xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -isysroot "$SDK" \
+  -O2 -fPIC -c "$ROOT/Sources/CShim/diag.c" -o "$BUILD/diag.o"
+xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -isysroot "$SDK" \
   -O2 -fPIC -c "$ROOT/Sources/CShim/core_shims.S" -o "$BUILD/core_shims.o"
 
 echo "==> [2/5] 编译 Swift 兼容层 (arm64-apple-ios15.0, library-evolution)"
@@ -68,6 +70,7 @@ xcrun --sdk iphoneos swiftc \
   -emit-library \
   -o "$BUILD/libiOS15Compat.dylib" \
   "$BUILD/runtime.o" \
+  "$BUILD/diag.o" \
   "$BUILD/core_shims.o" \
   "$BUILD/SwiftCompat.o" \
   "$BUILD/fallback.o" \
