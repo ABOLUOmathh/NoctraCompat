@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 import UIKit
 
 // ============================================================================
@@ -552,21 +553,14 @@ extension CompatLabeledContent where Label == Text, Content == Text {
     }
 }
 
-public struct CompatPasteButton: View {
-    private let action: ([String]) -> Void
-
+/// PasteButton 类型在 iOS 15 的 SwiftUI 中已存在（只是没有公开），缺的只是 Transferable 初始化方法。
+/// Rex 按系统类型的大小分配空间，因此必须构造系统的 PasteButton，不能用自定义类型顶替。
+@available(iOS 16.0, *)
+extension PasteButton {
     public init<T: CompatTransferable>(_c_payloadType payloadType: T.Type, onPaste: @escaping ([T]) -> Void) {
-        self.action = { items in
-            if let strs = items as? [T] {
-                onPaste(strs)
-            }
-        }
-    }
-
-    public var body: some View {
-        Button("Paste") {
-            if let s = UIPasteboard.general.string {
-                action([s])
+        self.init(supportedContentTypes: [UTType.text]) { _ in
+            if let value = UIPasteboard.general.string as? T {
+                onPaste([value])
             }
         }
     }
@@ -667,10 +661,6 @@ public struct CompatDefaultFocusEvaluationPriority {
     public static var automatic: CompatDefaultFocusEvaluationPriority { .init() }
 }
 
-public struct CompatAnyShapeStyle {
-    public init() {}
-}
-
 @frozen
 public struct Compat_OverlayPreferenceModifier<Key: PreferenceKey, Overlay: View>: ViewModifier {
     public var transform: (Key.Value) -> Overlay
@@ -721,7 +711,8 @@ private struct CompatContentTransitionEnvKey: EnvironmentKey {
 }
 
 private struct CompatTintEnvKey: EnvironmentKey {
-    static let defaultValue: CompatAnyShapeStyle? = nil
+    // 必须是系统的 AnyShapeStyle：Rex 按它的大小读写，占位类型会留下残缺数据并在释放时崩溃
+    static let defaultValue: AnyShapeStyle? = nil
 }
 
 extension EnvironmentValues {
@@ -730,7 +721,7 @@ extension EnvironmentValues {
         set { self[CompatContentTransitionEnvKey.self] = newValue }
     }
 
-    public var _c_tint: CompatAnyShapeStyle? {
+    public var _c_tint: AnyShapeStyle? {
         get { self[CompatTintEnvKey.self] }
         set { self[CompatTintEnvKey.self] = newValue }
     }
