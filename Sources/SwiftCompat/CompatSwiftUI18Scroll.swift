@@ -771,14 +771,14 @@ private func _compatSubviews<V: View>(of view: V) -> [CompatSubview] {
 
 extension Group {
     @_silgen_name("$s7SwiftUI5GroupV8subviews9transformACyAA0C17ElementsOfContentVyqd__qd_0_GGqd___qd_0_AA18SubviewsCollectionVctcAHRszAA4ViewRd__AaLRd_0_r0_lufC")
-    static func _compatInit<Base: View, Result: View>(
+    public static func _compatInit<Base: View, Result: View>(
         subviews view: Base, transform: @escaping (CompatSubviewsCollection) -> Result
     ) -> Group<CompatGroupElementsOfContent<Base, Result>> where Content == CompatGroupElementsOfContent<Base, Result> {
         Group { CompatGroupElementsOfContent(base: view, transform: transform) }
     }
 
     @_silgen_name("$s7SwiftUI5GroupV8sections9transformACyAA0C17SectionsOfContentVyqd__qd_0_GGqd___qd_0_AA17SectionCollectionVctcAHRszAA4ViewRd__AaLRd_0_r0_lufC")
-    static func _compatInit<Base: View, Result: View>(
+    public static func _compatInit<Base: View, Result: View>(
         sections view: Base, transform: @escaping (CompatSectionCollection) -> Result
     ) -> Group<CompatGroupSectionsOfContent<Base, Result>> where Content == CompatGroupSectionsOfContent<Base, Result> {
         Group { CompatGroupSectionsOfContent(base: view, transform: transform) }
@@ -787,14 +787,14 @@ extension Group {
 
 extension ForEach where Data == CompatForEachSubviewCollection<Content>, ID == CompatSubview.ID, Content: View {
     @_silgen_name("$s7SwiftUI7ForEachV8subviews7contentACyAA0cD17SubviewCollectionVyq0_GAA0G0V2IDVq0_Gqd___q0_AJctcAHRszALRs_AA4ViewR0_AaNRd__lufC")
-    static func _compatInit<V: View>(subviews view: V, content: @escaping (CompatSubview) -> Content) -> ForEach<Data, ID, Content> {
+    public static func _compatInit<V: View>(subviews view: V, content: @escaping (CompatSubview) -> Content) -> ForEach<Data, ID, Content> {
         ForEach(CompatForEachSubviewCollection<Content>(items: _compatSubviews(of: view)), id: \.id, content: content)
     }
 }
 
 extension ForEach where Data == CompatForEachSectionCollection<Content>, ID == CompatSectionConfiguration.ID, Content: View {
     @_silgen_name("$s7SwiftUI7ForEachV8sections7contentACyAA0cD17SectionCollectionVyq0_GAA0G13ConfigurationV2IDVq0_Gqd___q0_AJctcAHRszALRs_AA4ViewR0_AaNRd__lufC")
-    static func _compatInit<V: View>(
+    public static func _compatInit<V: View>(
         sections view: V, content: @escaping (CompatSectionConfiguration) -> Content
     ) -> ForEach<Data, ID, Content> {
         let section = CompatSectionConfiguration(id: .init(raw: 0), items: _compatSubviews(of: view))
@@ -928,18 +928,18 @@ public struct CompatUnitCurve: Hashable, Sendable {
 
 extension Animation {
     @_silgen_name("$s7SwiftUI9AnimationV6spring_13blendDurationAcA6SpringV_SdtFZ")
-    static func _compatSpring(_ spring: CompatSpring, blendDuration: TimeInterval) -> Animation {
+    public static func _compatSpring(_ spring: CompatSpring, blendDuration: TimeInterval) -> Animation {
         .spring(response: spring.response, dampingFraction: spring.dampingRatio, blendDuration: blendDuration)
     }
 
     @_silgen_name("$s7SwiftUI9AnimationV11timingCurve_8durationAcA04UnitE0V_SdtFZ")
-    static func _compatTiming(_ curve: CompatUnitCurve, duration: TimeInterval) -> Animation {
+    public static func _compatTiming(_ curve: CompatUnitCurve, duration: TimeInterval) -> Animation {
         .timingCurve(curve.x1, curve.y1, curve.x2, curve.y2, duration: duration)
     }
 
     /// iOS 16 不支持自定义动画曲线，用系统弹簧代替
     @_silgen_name("$s7SwiftUI9AnimationVyACxcAA06CustomC0RzlufC")
-    static func _compatCustom<A: CompatCustomAnimation>(_ base: A) -> Animation { .spring() }
+    public static func _compatCustom<A: CompatCustomAnimation>(_ base: A) -> Animation { .spring() }
 }
 
 public struct CompatAnimationContext<Value: VectorArithmetic> {

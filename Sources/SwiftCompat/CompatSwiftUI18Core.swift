@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 
 extension WindowGroup {
     @_silgen_name("$s7SwiftUI11WindowGroupV2id5title11lazyContentACyxGSSSg_AA4TextVSgxyctcfC")
-    static func _compatInit(id: String?, title: Text?, lazyContent: @escaping () -> Content) -> WindowGroup<Content> {
+    public static func _compatInit(id: String?, title: Text?, lazyContent: @escaping () -> Content) -> WindowGroup<Content> {
         switch (id, title) {
         case let (id?, title?): return WindowGroup(title, id: id, content: lazyContent)
         case let (id?, nil): return WindowGroup(id: id, content: lazyContent)
@@ -46,12 +46,12 @@ extension EnvironmentValues {
 
 extension Environment {
     @_silgen_name("$s7SwiftUI11EnvironmentVyACyxGxmcRlzC11Observation10ObservableRzlufC")
-    static func _compatRequired(_ type: Value.Type) -> Environment<Value> where Value: AnyObject, Value: CompatObservable {
+    public static func _compatRequired(_ type: Value.Type) -> Environment<Value> where Value: AnyObject, Value: CompatObservable {
         Environment(\EnvironmentValues.[compatRequired: CompatObjectID<Value>()])
     }
 
     @_silgen_name("$s7SwiftUI11EnvironmentVyACyqd__SgGqd__mcADRszRld__C11Observation10ObservableRd__lufC")
-    static func _compatOptional<T: AnyObject>(_ type: T.Type) -> Environment<T?> where Value == T?, T: CompatObservable {
+    public static func _compatOptional<T: AnyObject>(_ type: T.Type) -> Environment<T?> where Value == T?, T: CompatObservable {
         Environment<T?>(\EnvironmentValues.[compatObject: CompatObjectID<T>()])
     }
 }
@@ -64,7 +64,7 @@ extension View {
 
 extension CompatBindable where Value: AnyObject, Value: CompatObservable {
     @_silgen_name("$s7SwiftUI8BindableVAARlzC11Observation10ObservableRzlEyACyxGxcfC")
-    static func _compatInit(_ value: Value) -> CompatBindable<Value> { CompatBindable(wrappedValue: value) }
+    public static func _compatInit(_ value: Value) -> CompatBindable<Value> { CompatBindable(wrappedValue: value) }
 }
 
 // MARK: 其他环境值
@@ -184,10 +184,10 @@ public struct CompatImageResource: Hashable, @unchecked Sendable {
 
 extension Color {
     @_silgen_name("$s7SwiftUI5ColorVyAC21DeveloperToolsSupport0C8ResourceVcfC")
-    static func _compatInit(_ resource: CompatColorResource) -> Color { Color(resource.name, bundle: resource.bundle) }
+    public static func _compatInit(_ resource: CompatColorResource) -> Color { Color(resource.name, bundle: resource.bundle) }
 
     @_silgen_name("$s7SwiftUI5ColorVyA2C8ResolvedVcfC")
-    static func _compatInit(_ resolved: CompatColorResolved) -> Color {
+    public static func _compatInit(_ resolved: CompatColorResolved) -> Color {
         Color(.sRGBLinear, red: Double(resolved.linearRed), green: Double(resolved.linearGreen),
               blue: Double(resolved.linearBlue), opacity: Double(resolved.opacity))
     }
@@ -209,26 +209,26 @@ extension Color {
 @available(iOS 17.0, *)
 extension Color {
     @_silgen_name("$s7SwiftUI5ColorV3mix4with2by2inA2C_SdAA8GradientV0C5SpaceVtF")
-    func _compatMix(with other: Color, by fraction: Double, in space: Gradient.ColorSpace) -> Color {
+    public func _compatMix(with other: Color, by fraction: Double, in space: Gradient.ColorSpace) -> Color {
         Color._compatMix(self, other, fraction)
     }
 }
 
 extension Image {
     @_silgen_name("$s7SwiftUI5ImageVyAC21DeveloperToolsSupport0C8ResourceVcfC")
-    static func _compatInit(_ resource: CompatImageResource) -> Image { Image(resource.name, bundle: resource.bundle) }
+    public static func _compatInit(_ resource: CompatImageResource) -> Image { Image(resource.name, bundle: resource.bundle) }
 }
 
 extension UIColor {
     @_silgen_name("$sSo7UIColorC5UIKitE8resourceAB21DeveloperToolsSupport13ColorResourceV_tcfC")
-    static func _compatInit(resource: CompatColorResource) -> UIColor {
+    public static func _compatInit(resource: CompatColorResource) -> UIColor {
         UIColor(named: resource.name, in: resource.bundle, compatibleWith: nil) ?? .clear
     }
 }
 
 extension UIImage {
     @_silgen_name("$sSo7UIImageC5UIKitE8resourceAB21DeveloperToolsSupport13ImageResourceV_tcfC")
-    static func _compatInit(resource: CompatImageResource) -> UIImage {
+    public static func _compatInit(resource: CompatImageResource) -> UIImage {
         UIImage(named: resource.name, in: resource.bundle, compatibleWith: nil) ?? UIImage()
     }
 }
@@ -453,7 +453,7 @@ public struct CompatTextSelection: Equatable {
 
 extension TextField where Label == Text {
     @_silgen_name("$s7SwiftUI9TextFieldVA2A0C0VRszrlE_4text9selection6prompt4axisACyAEGqd___AA7BindingVySSGALyAA0C9SelectionVSgGAESgAA4AxisOSgtcSyRd__lufC")
-    static func _compatInit<S: StringProtocol>(
+    public static func _compatInit<S: StringProtocol>(
         _ title: S, text: Binding<String>, selection: Binding<CompatTextSelection?>, prompt: Text?, axis: Axis?
     ) -> TextField<Text> {
         if let axis { return TextField(title, text: text, prompt: prompt, axis: axis) }
@@ -765,7 +765,7 @@ private func _compatAnimate(_ animation: Animation?, _ changes: () -> Void, _ co
 
 extension UIView {
     @_silgen_name("$sSo6UIViewC7SwiftUIE7animate_7changes10completionyAC9AnimationV_yyXEyycSgtFZ")
-    static func _compatAnimateSwiftUI(_ animation: Animation, changes: () -> Void, completion: (() -> Void)?) {
+    public static func _compatAnimateSwiftUI(_ animation: Animation, changes: () -> Void, completion: (() -> Void)?) {
         _compatAnimate(animation, changes, completion)
     }
 }
