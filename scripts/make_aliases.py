@@ -10,6 +10,11 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatSerialQueueAttributes", "(extension in Dispatch):__C.OS_dispatch_queue_serial.Attributes"),
+    ("NoctraCompat.CompatDiscontiguousSlice", "Swift.DiscontiguousSlice"),
+    ("NoctraCompat.CompatRangeSet", "Swift.RangeSet"),
+    ("NoctraCompat.CompatSyncCell", "Synchronization._Cell"),
+    ("NoctraCompat.CompatMutex", "Synchronization.Mutex"),
     ("NoctraCompat.CompatUITraitPreferredContentSizeCategory", "UIKit.UITraitPreferredContentSizeCategory"),
     ("NoctraCompat.CompatDisplayRepresentationImageDisplayStyle", "AppIntents.DisplayRepresentation.Image.DisplayStyle"),
     ("NoctraCompat.CompatViewAlignedScrollTargetBehavior", "SwiftUI.ViewAlignedScrollTargetBehavior"),
@@ -107,6 +112,9 @@ TYPE_MAP = [
 # 方法/标签还原规则
 NAME_FIXUPS = [
     ("_c_observableWrappedValue:", "wrappedValue:"),
+    ("(extension in NoctraCompat):Swift.Collection.", "(extension in Swift):Swift.Collection."),
+    ("_c__insert", "_insert"),
+    ("_c__ranges", "_ranges"),
     ("_c_minimumDistance:", "minimumDistance:"),
     ("_c__characters:", "_characters:"),
     ("_c_transition:", ""),
@@ -190,7 +198,7 @@ def canonical_loose(s: str) -> str:
     s = s.replace("(extension in _AppIntents_SwiftUI):", "")
     s = s.replace("(extension in Vision):", "")
     # 忽略协议遵循描述符/见证表末尾的 " in <Module>" 归属模块名
-    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency|Translation|_Translation_SwiftUI|WidgetKit|AppIntents|_AppIntents_SwiftUI|Vision)$", "", s)
+    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency|Translation|_Translation_SwiftUI|WidgetKit|AppIntents|_AppIntents_SwiftUI|Vision|Swift|Dispatch)$", "", s)
     s = s.replace("CoreFoundation.CGFloat", "CoreGraphics.CGFloat")
     s = s.replace("CoreFoundation.CGPoint", "CoreGraphics.CGPoint")
     s = s.replace("CoreFoundation.CGSize", "CoreGraphics.CGSize")

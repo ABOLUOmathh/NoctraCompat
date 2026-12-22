@@ -183,6 +183,23 @@ private enum CompatInputSwitch {
 private final class CompatObservationStorage: @unchecked Sendable {
     private let lock = NSLock()
     private var readers: [AnyKeyPath: Set<UInt64>] = [:]
+    private var trackings: [AnyKeyPath: [CompatTracking]] = [:]
+
+    func addTracking(_ keyPath: AnyKeyPath, _ tracking: CompatTracking) {
+        lock.lock()
+        var list = trackings[keyPath] ?? []
+        if list.count >= 32 { list.removeAll { !$0.isLive } }
+        if list.last !== tracking { list.append(tracking) }
+        trackings[keyPath] = list
+        lock.unlock()
+    }
+
+    func willChange(_ keyPath: AnyKeyPath) {
+        lock.lock()
+        let pending = trackings.removeValue(forKey: keyPath)
+        lock.unlock()
+        pending?.forEach { $0.trigger() }
+    }
 
     func recordRead(_ keyPath: AnyKeyPath) {
         guard let api = CompatGraphAPI.shared else { return }
@@ -214,6 +231,59 @@ private final class CompatObservationStorage: @unchecked Sendable {
     }
 }
 
+/// 一次 withObservationTracking 的登记：首个被读属性变化前触发一次回调，随后全部失效。
+private final class CompatTracking: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fire: (@Sendable () -> Void)?
+    init(_ fire: @escaping @Sendable () -> Void) { self.fire = fire }
+    func trigger() {
+        lock.lock()
+        let f = fire
+        fire = nil
+        lock.unlock()
+        f?()
+    }
+    var isLive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return fire != nil
+    }
+}
+
+/// 当前线程正在收集的读取记录
+private final class CompatAccessList {
+    var reads: [(CompatObservationStorage, AnyKeyPath)] = []
+
+    private static let key: pthread_key_t = {
+        var k = pthread_key_t()
+        pthread_key_create(&k, nil)
+        return k
+    }()
+
+    static var current: CompatAccessList? {
+        get { pthread_getspecific(key).map { Unmanaged<CompatAccessList>.fromOpaque($0).takeUnretainedValue() } }
+        set { pthread_setspecific(key, newValue.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }) }
+    }
+}
+
+@_silgen_name("$s11Observation04withA8Tracking_8onChangexxyXE_yyYbcyXKtlF")
+public func _compatWithObservationTracking<T>(
+    _ apply: () -> T,
+    onChange: @autoclosure () -> @Sendable () -> Void
+) -> T {
+    let outer = CompatAccessList.current
+    let list = CompatAccessList()
+    CompatAccessList.current = list
+    let result = withExtendedLifetime(list) { apply() }
+    CompatAccessList.current = outer
+    outer?.reads.append(contentsOf: list.reads)
+    if !list.reads.isEmpty {
+        let tracking = CompatTracking(onChange())
+        for (storage, keyPath) in list.reads { storage.addTracking(keyPath, tracking) }
+    }
+    return result
+}
+
 public struct CompatObservationRegistrar: Sendable {
     private let storage: CompatObservationStorage
 
@@ -225,13 +295,16 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
+        CompatAccessList.current?.reads.append((storage, keyPath))
         storage.recordRead(keyPath)
     }
 
     public func willSet<Subject: CompatObservable, Member>(
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
-    ) {}
+    ) {
+        storage.willChange(keyPath)
+    }
 
     public func didSet<Subject: CompatObservable, Member>(
         _ subject: Subject,

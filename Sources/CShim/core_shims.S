@@ -459,3 +459,19 @@ DEF_SWIFT_RR_REG 25
 DEF_SWIFT_RR_REG 26
 DEF_SWIFT_RR_REG 27
 DEF_SWIFT_RR_REG 28
+
+// ============================================================================
+// Swift 6 静态对象（iOS 18+）
+// ============================================================================
+// 永久对象的引用计数值，取自 iOS 16.3.1 的 _swiftEmptyArrayStorage
+.globl __swiftImmortalRefCount
+.set __swiftImmortalRefCount, 0x80000004ffffffff
+
+.section __DATA,__data
+.globl _compat_static_array_block
+.globl _$ss20__StaticArrayStorageCN
+.p2align 4
+_compat_static_array_block:
+    .space 16, 0
+_$ss20__StaticArrayStorageCN:
+    .space 496, 0

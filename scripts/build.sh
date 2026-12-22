@@ -16,6 +16,8 @@ xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$S
   -O2 -fPIC -c "$ROOT/Sources/CShim/runtime.c" -o "$BUILD/runtime.o"
 xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" \
   -O2 -fPIC -c "$ROOT/Sources/CShim/core_shims.S" -o "$BUILD/core_shims.o"
+xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" \
+  -O2 -fPIC -c "$ROOT/Sources/CShim/runtime18.c" -o "$BUILD/runtime18.o"
 
 echo "==> [2/5] 编译 Swift 兼容层 (arm64-apple-ios16.0, library-evolution)"
 SWIFT_SRCS=(
@@ -33,6 +35,8 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatVision.swift"
   "$ROOT/Sources/SwiftCompat/CompatAppIntentsWidget.swift"
   "$ROOT/Sources/SwiftCompat/CompatMusicKit.swift"
+  "$ROOT/Sources/SwiftCompat/CompatConcurrency18.swift"
+  "$ROOT/Sources/SwiftCompat/CompatRangeSet.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
@@ -50,7 +54,7 @@ xcrun --sdk iphoneos swiftc \
 echo "==> [3/5] 自动匹配生成 Apple 符号别名表"
 python3 "$ROOT/scripts/make_aliases.py" \
   "$ROOT/required_symbols.txt" \
-  "$BUILD/runtime.o,$BUILD/core_shims.o" \
+  "$BUILD/runtime.o,$BUILD/core_shims.o,$BUILD/runtime18.o" \
   "$BUILD/SwiftCompat.o" \
   "$BUILD/aliases.txt" \
   "$BUILD/fallback.S" \
@@ -69,6 +73,7 @@ xcrun --sdk iphoneos swiftc \
   -o "$BUILD/libiOS16Compat.dylib" \
   "$BUILD/runtime.o" \
   "$BUILD/core_shims.o" \
+  "$BUILD/runtime18.o" \
   "$BUILD/SwiftCompat.o" \
   "$BUILD/fallback.o" \
   -Xlinker -install_name -Xlinker "@rpath/libiOS16Compat.dylib" \
