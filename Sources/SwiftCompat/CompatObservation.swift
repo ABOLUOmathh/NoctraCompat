@@ -14,6 +14,30 @@ public enum CompatObservationEvents {
     public static let didMutateNotification = Notification.Name("NoctraCompat.ObservationDidMutate")
 }
 
+/// 诊断日志（临时）：写到应用 Documents/iOS16Compat.log，每次启动最多 3000 行。
+enum CompatObservationDiag {
+    private static let lock = NSLock()
+    private static var lines = 0
+    private static var handle: FileHandle? = {
+        guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        let url = dir.appendingPathComponent("iOS16Compat.log")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        let h = try? FileHandle(forWritingTo: url)
+        h?.seekToEndOfFile()
+        return h
+    }()
+
+    static func log(_ text: @autoclosure () -> String) {
+        lock.lock(); defer { lock.unlock() }
+        guard lines < 3000, let h = handle else { return }
+        lines += 1
+        let line = "[obs] \(Date().timeIntervalSince1970) \(Thread.isMainThread ? "M" : "B") \(text())\n"
+        h.write(line.data(using: .utf8)!)
+    }
+}
+
 /// SwiftUI 依赖图（AttributeGraph）的少量入口。全部按名查找，任何一个缺失就整体停用，退回到不通知的旧行为。
 private struct CompatGraphAPI {
     typealias GetCurrent = @convention(c) () -> UInt32
@@ -97,10 +121,17 @@ private struct CompatGraphInputAPI {
         else { return nil }
         let nameField = descriptor + 8
         let name = nameField + Int(nameField.load(as: Int32.self))
-        guard strcmp(name.assumingMemoryBound(to: CChar.self), "DynamicBody") == 0 else { return nil }
+        let typeName = String(cString: name.assumingMemoryBound(to: CChar.self))
+        guard typeName == "DynamicBody" else {
+            CompatObservationDiag.log("slot attr=\(attribute) type=\(typeName) 非 DynamicBody")
+            return nil
+        }
         // 字段依次为 accessor(0x30) container(0x34) phase(0x38) links(0x3c) resetSeed(0x40)
         let offset = Int(metadata.load(fromByteOffset: 0x34, as: UInt32.self))
-        guard offset < 64, offset % 4 == 0 else { return nil }
+        guard offset < 64, offset % 4 == 0 else {
+            CompatObservationDiag.log("slot attr=\(attribute) offset=\(offset) 异常")
+            return nil
+        }
         return (body + offset).assumingMemoryBound(to: UInt32.self)
     }
 }
@@ -116,8 +147,10 @@ private enum CompatInputSwitch {
     static var cleanupLimit = 512
 
     static func markInputChanged(_ attribute: UInt32, weak: UInt64, api: CompatGraphAPI) {
-        guard let input = api.input, let slot = input.inputSlot(of: attribute) else { return }
+        guard let input = api.input else { CompatObservationDiag.log("input 接口缺失"); return }
+        guard let slot = input.inputSlot(of: attribute) else { return }
         if let entry = entries[weak], slot.pointee == entry.indirect {
+            CompatObservationDiag.log("toggle attr=\(attribute) ind=\(entry.indirect)")
             // 先换到别的位置再换回来：值不变，但下游输入被标记为已变化
             input.setIndirect(entry.indirect, entry.alternate)
             input.setIndirect(entry.indirect, entry.source)
@@ -136,6 +169,7 @@ private enum CompatInputSwitch {
             cleanupLimit = max(512, entries.count * 2)
         }
         entries[weak] = Entry(indirect: indirect, source: source, alternate: alternate)
+        CompatObservationDiag.log("insert attr=\(attribute) src=\(source) ind=\(indirect) alt=\(alternate)")
         // 新接入的输入在下一次更新时视为已变化
         slot.pointee = indirect
     }
@@ -146,29 +180,37 @@ private final class CompatObservationStorage: @unchecked Sendable {
     private let lock = NSLock()
     private var readers: [AnyKeyPath: Set<UInt64>] = [:]
 
-    func recordRead(_ keyPath: AnyKeyPath) {
-        guard let api = CompatGraphAPI.shared else { return }
+    func recordRead(_ keyPath: AnyKeyPath, _ label: @autoclosure () -> String) {
+        guard let api = CompatGraphAPI.shared else { CompatObservationDiag.log("AttributeGraph 接口缺失"); return }
         let attribute = api.getCurrent()
         // 不在界面计算过程中读取（普通业务代码）时无需记录
-        guard attribute != CompatGraphAPI.none else { return }
+        guard attribute != CompatGraphAPI.none else {
+            CompatObservationDiag.log("read-outside \(label())")
+            return
+        }
+        CompatObservationDiag.log("read attr=\(attribute) \(label())")
         let weak = api.createWeak(attribute)
         lock.lock()
         readers[keyPath, default: []].insert(weak)
         lock.unlock()
     }
 
-    func notifyChange(_ keyPath: AnyKeyPath) {
+    func notifyChange(_ keyPath: AnyKeyPath, _ label: @autoclosure () -> String) {
         lock.lock()
         // 取走即清空：界面重新计算时会再次登记
         let pending = readers.removeValue(forKey: keyPath)
         lock.unlock()
+        CompatObservationDiag.log("change readers=\(pending?.count ?? 0) \(label())")
         guard let pending = pending, !pending.isEmpty else { return }
         // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行
         DispatchQueue.main.async {
             guard let api = CompatGraphAPI.shared else { return }
             for weak in pending {
                 let attribute = api.getWeak(weak)
-                guard attribute != CompatGraphAPI.none else { continue }
+                guard attribute != CompatGraphAPI.none else {
+                    CompatObservationDiag.log("reader 已失效")
+                    continue
+                }
                 CompatInputSwitch.markInputChanged(attribute, weak: weak, api: api)
                 api.invalidate(attribute)
             }
@@ -187,7 +229,7 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
-        storage.recordRead(keyPath)
+        storage.recordRead(keyPath, "\(Subject.self) \(keyPath)")
     }
 
     public func willSet<Subject: CompatObservable, Member>(
@@ -199,7 +241,7 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
-        storage.notifyChange(keyPath)
+        storage.notifyChange(keyPath, "\(Subject.self) \(keyPath)")
     }
 
     public func withMutation<Subject: CompatObservable, Member, T>(
