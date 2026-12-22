@@ -218,6 +218,31 @@ const void *swift_getTypeByMangledNameInContextInMetadataState2(size_t state, co
 typedef struct { void *task, *context; } CompatAsyncTaskAndContext;
 struct compat_task_option { size_t flags; const struct compat_task_option *parent; };
 
+// 诊断：入口不在任何映像内时记录创建位置
+#include <stdio.h>
+static void check_entry(const char *what, void *entry, size_t flags, const struct compat_task_option *o, void *caller) {
+    static int count;
+    Dl_info a, c;
+    const char *fn = entry ? (const char *)entry + *(const int32_t *)entry : 0;
+    if (dladdr(entry, &a) && dladdr(fn, &a)) return;
+    if (count++ > 8) return;
+    char line[230];
+    int ok = dladdr(caller, &c);
+    snprintf(line, sizeof line, "%s bad entry=%p fn=%p flags=%zx opt=%zx/%zx from %s+0x%lx", what, entry, (void *)fn, flags,
+             o ? o->flags : 0, o && o->parent ? o->parent->flags : 0,
+             ok ? strrchr(c.dli_fname, '/') + 1 : "?", ok ? (unsigned long)((char *)caller - (char *)c.dli_fbase) : 0);
+    ios16compat_note(line);
+}
+
+__attribute__((used, visibility("default")))
+void swift_asyncLet_begin(void *alet, const struct compat_task_option *options, const void *result_type, void *entry,
+                          void *closure, void *buffer) {
+    static void (*real)(void *, const struct compat_task_option *, const void *, void *, void *, void *);
+    if (!real) real = dlsym(dlopen("/usr/lib/swift/libswift_Concurrency.dylib", RTLD_LAZY), "swift_asyncLet_begin");
+    check_entry("asyncLet", entry, 0, options, __builtin_return_address(0));
+    real(alet, options, result_type, entry, closure, buffer);
+}
+
 __attribute__((used, visibility("default")))
 CompatAsyncTaskAndContext swift_task_create(size_t flags, const struct compat_task_option *options, const void *result_type,
                                             void *entry, void *closure) {
@@ -227,6 +252,7 @@ CompatAsyncTaskAndContext swift_task_create(size_t flags, const struct compat_ta
         void_type = (const char *)swiftcore_sym("$sytN") + 8;   // 符号指向完整元数据，实际类型在 +8
         real = dlsym(dlopen("/usr/lib/swift/libswift_Concurrency.dylib", RTLD_LAZY), "swift_task_create");
     }
+    check_entry("task", entry, flags, options, __builtin_return_address(0));
     if (!result_type)
         for (const struct compat_task_option *o = options; o; o = o->parent)
             if ((o->flags & 0xff) == 1) {
