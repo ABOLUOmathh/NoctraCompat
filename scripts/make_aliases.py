@@ -211,48 +211,78 @@ def nm_defined(obj_paths):
     return syms
 
 
+DATA_SUFFIX = ("Mn", "Mp", "Mc", "WP", "QOMQ", "Tq", "Tl", "Tn", "Tb", "MV", "WC", "WV")
+
+
+def is_data_symbol(sym: str) -> bool:
+    if sym.startswith("_$s"):
+        return sym.endswith(DATA_SUFFIX) or bool(re.search(r"[VOC](N|Wl|WL|ML)$", sym))
+    if sym.startswith("_OBJC_"):
+        return True
+    # C 常量：_kXxx、_UIXxx、_AVXxxKey、_AVXxxNotification
+    return bool(re.match(r"_(k[A-Z]|UI(AccessibilityTrait|Menu|TextContentType)|AV\w+(Key|Notification)$)", sym))
+
+
 def generate_fallback_asm(missing_syms, out_path: Path):
-    lines = [
-        "// 极少数未能精确自动别名匹配的符号兜底（触发时写入 iOS16Compat.log）",
-        ".section __TEXT,__cstring,cstring_literals",
-    ]
+    """未实现接口的占位：函数记录名字后中止；数据置零；异步函数指针指向占位函数；字符串常量给出自身名字。"""
+    L = [".section __TEXT,__cstring,cstring_literals"]
     for i, sym in enumerate(missing_syms):
-        esc = sym.replace("\\", "\\\\").replace('"', '\\"')
-        lines.append(f'L_fb_{i}: .asciz "{esc}"')
-
-    lines.append("\n.section __TEXT,__text,regular,pure_instructions")
+        L.append(f'L_fb_{i}: .asciz "{sym}"')
+    L += [".section __TEXT,__text,regular,pure_instructions", ".p2align 2"]
+    funcs, asyncs, datas, strs, classes = [], [], [], [], []
     for i, sym in enumerate(missing_syms):
-        if sym.endswith(("Mn", "Mp", "Mc", "WP", "QOMQ", "Tq", "N")):
+        if sym.startswith("_OBJC_CLASS_$_"):
+            classes.append(sym[len("_OBJC_CLASS_$_"):])
+        elif sym.startswith("_OBJC_"):
             continue
-        # 对于协议默认实现函数（如 _layoutOptions / layoutDirectionBehavior / _makeLayoutView），直接安全返回 0
-        if any(k in sym for k in ("_layoutOptions", "layoutDirectionBehavior", "_makeLayoutView", "_makeC4View")):
-            lines += [
-                f".globl {sym}",
-                ".p2align 2",
-                f"{sym}:",
-                "    mov x0, #0",
-                "    ret",
-            ]
+        elif sym.endswith("Tu") and sym.startswith("_$s"):
+            asyncs.append((i, sym))
+        elif is_data_symbol(sym):
+            (datas if sym.startswith("_$s") else strs).append((i, sym))
         else:
-            lines += [
-                f".globl {sym}",
-                ".p2align 2",
-                f"{sym}:",
-                f"    adrp x0, L_fb_{i}@PAGE",
-                f"    add  x0, x0, L_fb_{i}@PAGEOFF",
-                "    b _ios16compat_missing",
-            ]
-
-    lines.append("\n.section __DATA,__data")
-    lines.append(".p2align 3")
-    for i, sym in enumerate(missing_syms):
-        if sym.endswith(("Mn", "Mp", "Mc", "WP", "QOMQ", "Tq", "N")):
-            lines += [
-                f".globl {sym}",
-                f"{sym}:",
-                "    .space 64, 0",
-            ]
-    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            funcs.append((i, sym))
+    SAFE_ZERO = ("_layoutOptions", "layoutDirectionBehavior", "_makeLayoutView", "_makeC4View")
+    for i, sym in [f for f in funcs if any(k in f[1] for k in SAFE_ZERO)]:
+        L += [f".globl {sym}", ".p2align 2", f"{sym}:", "    mov x0, #0", "    ret"]
+    funcs = [f for f in funcs if not any(k in f[1] for k in SAFE_ZERO)]
+    for i, sym in funcs:
+        L += [f".globl {sym}", ".p2align 2", f"{sym}:", f"    adrp x0, L_fb_{i}@PAGE",
+              f"    add  x0, x0, L_fb_{i}@PAGEOFF", "    b _ios16compat_missing"]
+    for i, sym in asyncs:
+        L += [".p2align 2", f"L_async_{i}:", f"    adrp x0, L_fb_{i}@PAGE",
+              f"    add  x0, x0, L_fb_{i}@PAGEOFF", "    b _ios16compat_missing"]
+    if asyncs:
+        L += [".section __TEXT,__const", ".p2align 3"]
+        for i, sym in asyncs:
+            L += [f".globl {sym}", ".p2align 3", f"{sym}:", f"    .long L_async_{i} - {sym}", "    .long 64"]
+    L += [".section __DATA,__data", ".p2align 3"]
+    for i, sym in datas:
+        L += [f".globl {sym}", ".p2align 3", f"{sym}:", "    .space 256, 0"]
+    for i, sym in strs:
+        n = len(sym) - 1
+        L += [".section __TEXT,__cstring,cstring_literals", f"L_cs_{i}: .asciz \"{sym[1:]}\"",
+              ".section __DATA,__cfstring", ".p2align 3", f"L_cf_{i}:",
+              "    .quad ___CFConstantStringClassReference", "    .long 1992", "    .long 0",
+              f"    .quad L_cs_{i}", f"    .quad {n}",
+              ".section __DATA,__data", f".globl {sym}", ".p2align 3", f"{sym}:", f"    .quad L_cf_{i}"]
+    # 占位系统类：继承 NSObject 的空类
+    for c in classes:
+        L += [".section __TEXT,__objc_classname,cstring_literals", f"L_cn_{c}: .asciz \"Compat_{c}\"",
+              ".section __DATA,__objc_const", ".p2align 3",
+              f"L_mro_{c}:", "    .long 129", "    .long 40", "    .long 40", "    .long 0", "    .quad 0",
+              f"    .quad L_cn_{c}", "    .quad 0", "    .quad 0", "    .quad 0", "    .quad 0", "    .quad 0",
+              f"L_cro_{c}:", "    .long 128", "    .long 8", "    .long 8", "    .long 0", "    .quad 0",
+              f"    .quad L_cn_{c}", "    .quad 0", "    .quad 0", "    .quad 0", "    .quad 0", "    .quad 0",
+              ".section __DATA,__objc_data", ".p2align 3",
+              f".globl _OBJC_METACLASS_$_{c}", f"_OBJC_METACLASS_$_{c}:",
+              "    .quad _OBJC_METACLASS_$_NSObject", "    .quad _OBJC_METACLASS_$_NSObject",
+              "    .quad __objc_empty_cache", "    .quad 0", f"    .quad L_mro_{c}",
+              f".globl _OBJC_CLASS_$_{c}", f"_OBJC_CLASS_$_{c}:",
+              f"    .quad _OBJC_METACLASS_$_{c}", "    .quad _OBJC_CLASS_$_NSObject",
+              "    .quad __objc_empty_cache", "    .quad 0", f"    .quad L_cro_{c}",
+              ".section __DATA,__objc_classlist,regular,no_dead_strip", ".p2align 3",
+              f"    .quad _OBJC_CLASS_$_{c}"]
+    out_path.write_text("\n".join(L) + "\n", encoding="utf-8")
 
 
 def main():

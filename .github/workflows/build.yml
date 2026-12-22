@@ -1,8 +1,8 @@
-name: Build libiOS16Compat.dylib (arm64 iOS 16.0+)
+name: Build libiOS16Compat.dylib (chatgpt16 branch)
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ chatgpt16 ]
     paths-ignore:
       - 'README.md'
       - '.gitignore'
@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-ios16-compat
+  group: build-chatgpt16-compat
   cancel-in-progress: true
 
 jobs:
@@ -45,21 +45,21 @@ jobs:
             build.log
           retention-days: 30
 
-      - name: Publish outputs to latest-build pre-release
+      - name: Publish outputs to latest-build-chatgpt16 pre-release
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete latest-build --yes || true
-          git push origin :refs/tags/latest-build || true
+          gh release delete latest-build-chatgpt16 --yes || true
+          git push origin :refs/tags/latest-build-chatgpt16 || true
           FILES=()
           for f in build.log build/alias_report.txt build/aliases.txt build/libiOS16Compat.dylib; do
             [ -f "$f" ] && FILES+=("$f")
           done
           if [ "${#FILES[@]}" -gt 0 ]; then
-            gh release create latest-build "${FILES[@]}" \
+            gh release create latest-build-chatgpt16 "${FILES[@]}" \
               --target "${{ github.sha }}" \
               --prerelease \
-              --title "Latest Build (#${{ github.run_number }})" \
+              --title "Latest chatgpt16 Build (#${{ github.run_number }})" \
               --notes "Automated arm64 iOS 16.0+ build outputs."
           fi
