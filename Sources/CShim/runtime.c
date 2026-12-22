@@ -70,6 +70,13 @@ void ios16compat_missing(const char *name) {
     abort();
 }
 
+// 只记录、不中止
+void ios16compat_note(const char *text) {
+    char line[256];
+    snprintf(line, sizeof line, "[iOS16Compat] note: %s", text);
+    compat_log_file(line);
+}
+
 __attribute__((constructor))
 static void compat_init(void) {
     os_log(OS_LOG_DEFAULT, "[iOS16Compat] loaded");

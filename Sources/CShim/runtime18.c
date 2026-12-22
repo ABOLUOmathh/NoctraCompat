@@ -9,6 +9,8 @@
 extern const void *ios16compat_error_metadata(void);
 extern const char compat_error_self_witness[] __asm__("_$ss5ErrorWS");
 
+extern void ios16compat_note(const char *text);
+
 static void *swiftcore_sym(const char *name) {
     static void *h;
     if (!h) h = dlopen("/usr/lib/swift/libswiftCore.dylib", RTLD_LAZY | RTLD_NOLOAD);
@@ -208,4 +210,30 @@ const void *swift_getTypeByMangledNameInContextInMetadataState2(size_t state, co
     if (!real) real = swiftcore_sym("swift_getTypeByMangledNameInContextInMetadataState");
     name = expand_name(name, &len);
     return real(state, name, len, context, args);
+}
+
+// ---- 任务组子任务的结果类型 ----
+// DiscardingTaskGroup 的 addTask 由应用内联，创建子任务时不带结果类型；这里的任务组由普通任务组承载，
+// iOS 16 要求组内子任务都有结果存储，缺失时按 Void 处理。
+typedef struct { void *task, *context; } CompatAsyncTaskAndContext;
+struct compat_task_option { size_t flags; const struct compat_task_option *parent; };
+
+__attribute__((used, visibility("default")))
+CompatAsyncTaskAndContext swift_task_create(size_t flags, const struct compat_task_option *options, const void *result_type,
+                                            void *entry, void *closure) {
+    static CompatAsyncTaskAndContext (*real)(size_t, const struct compat_task_option *, const void *, void *, void *);
+    static const void *void_type;
+    if (!real) {
+        void_type = (const char *)swiftcore_sym("$sytN") + 8;   // 符号指向完整元数据，实际类型在 +8
+        real = dlsym(dlopen("/usr/lib/swift/libswift_Concurrency.dylib", RTLD_LAZY), "swift_task_create");
+    }
+    if (!result_type)
+        for (const struct compat_task_option *o = options; o; o = o->parent)
+            if ((o->flags & 0xff) == 1) {
+                static int logged;
+                if (!logged++) ios16compat_note("task group child without result type");
+                result_type = void_type;
+                break;
+            }
+    return real(flags, options, result_type, entry, closure);
 }

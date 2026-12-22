@@ -1376,5 +1376,6 @@ _swift_retain_x5
 _swift_retain_x6
 _swift_retain_x8
 _swift_retain_x9
+_swift_task_create
 _swift_willThrowTypedImpl
 _vImageSepConvolve_ARGB8888
