@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdbool.h>
 #include <os/lock.h>
 
 extern const void *ios16compat_error_metadata(void);
@@ -262,4 +263,52 @@ CompatAsyncTaskAndContext swift_task_create(size_t flags, const struct compat_ta
                 break;
             }
     return real(flags, options, result_type, entry, closure);
+}
+
+// ---- 自定义串行执行器的隔离检查 ----
+// iOS 18 在“当前执行器”不匹配时，会再让执行器自行确认（checkIsolated，通常检查所属的派发队列）。
+// iOS 16 没有这一步，代码直接运行在队列上时会被误判。这里补上：在执行器对象里找到它的派发队列，
+// 与当前线程所在队列比较；只有确实在该队列上才返回真。
+#include <malloc/malloc.h>
+#include <objc/runtime.h>
+#include <dispatch/dispatch.h>
+
+static int is_queue(const void *p) {
+    static uintptr_t classes[2];
+    if (!classes[0]) {
+        classes[1] = (uintptr_t)objc_getClass("OS_dispatch_queue_concurrent");
+        classes[0] = (uintptr_t)objc_getClass("OS_dispatch_queue_serial");
+    }
+    if (!p || ((uintptr_t)p & 7) || malloc_size(p) < 16) return 0;
+    uintptr_t isa = *(const uintptr_t *)p & 0xffffffff8ull;
+    return isa && (isa == classes[0] || isa == classes[1]);
+}
+
+// 每个队列持有自己的一份名称，指针相同即为同一队列
+static int on_queue(const void *q) {
+    const char *here = dispatch_queue_get_label(DISPATCH_CURRENT_QUEUE_LABEL);
+    return here && here[0] && here == dispatch_queue_get_label((dispatch_queue_t)q);
+}
+
+__attribute__((used, visibility("default")))
+bool swift_task_isCurrentExecutor(void *identity, uintptr_t implementation) {
+    static bool (*real)(void *, uintptr_t);
+    if (!real) real = dlsym(dlopen("/usr/lib/swift/libswift_Concurrency.dylib", RTLD_LAZY), "swift_task_isCurrentExecutor");
+    if (real(identity, implementation)) return true;
+    if (!identity || !(implementation & ~(uintptr_t)7)) return false;   // 默认 actor：以系统结论为准
+    if (is_queue(identity)) return on_queue(identity);
+    size_t size = malloc_size(identity);
+    if (size > 512) size = 512;
+    for (size_t i = 2; i < size / 8; i++) {
+        const void *field = ((void *const *)identity)[i];
+        if (is_queue(field) && on_queue(field)) return true;
+    }
+    static int logged;
+    if (logged++ < 8) {
+        char line[160];
+        snprintf(line, sizeof line, "executor check failed: %s on queue '%s'", object_getClassName((id)identity),
+                 dispatch_queue_get_label(DISPATCH_CURRENT_QUEUE_LABEL));
+        ios16compat_note(line);
+    }
+    return false;
 }
