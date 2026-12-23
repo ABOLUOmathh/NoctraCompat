@@ -793,3 +793,16 @@ extension ListSectionSpacing {
         .default
     }
 }
+
+@available(iOS 17.0, *)
+private struct CompatListSectionSpacingEnvKey: EnvironmentKey {
+    static var defaultValue: ListSectionSpacing? { nil }
+}
+
+@available(iOS 17.0, *)
+extension EnvironmentValues {
+    public var _c_listSectionSpacing: ListSectionSpacing? {
+        get { self[CompatListSectionSpacingEnvKey.self] }
+        set { self[CompatListSectionSpacingEnvKey.self] = newValue }
+    }
+}
