@@ -148,6 +148,39 @@ private struct CompatGraphAPI {
     }()
 }
 
+/// 仅测试版崩溃时使用：记录当前线程正在计算的界面节点，由内到外
+@_cdecl("ios16compat_dump_updates")
+public func _compatDumpUpdates() {
+    guard CompatObservationTrace.enabled, let api = CompatGraphAPI.shared, let input = api.input else { return }
+    let key = api.updateKeySlot.load(as: UInt.self)
+    guard key != 0, key < 768, let value = pthread_getspecific(pthread_key_t(key)) else { return }
+    var update = UnsafeRawPointer(bitPattern: UInt(bitPattern: value) & ~UInt(1))
+    var depth = 0
+    while let u = update, depth < 60 {
+        let frames = u.load(fromByteOffset: 0x60, as: UInt.self)
+        let count = Int(u.load(fromByteOffset: 0x68, as: UInt.self))
+        if count > 0, count < 512, let base = UnsafeRawPointer(bitPattern: frames) {
+            for i in stride(from: count - 1, through: 0, by: -1) {
+                let attribute = base.load(fromByteOffset: i * 8, as: UInt32.self)
+                compatNote("upd \(depth) #\(attribute) " + String(input.kind(of: attribute, limit: 330)))
+                depth += 1
+            }
+        }
+        // 外层计算：在结构开头找指向更高栈地址、且属于同一张图的记录
+        let graph = u.load(as: UInt.self)
+        var outer: UnsafeRawPointer?
+        for offset in stride(from: 8, to: 0x60, by: 8) {
+            let word = u.load(fromByteOffset: offset, as: UInt.self) & ~UInt(1)
+            if word > UInt(bitPattern: u), word < UInt(bitPattern: u) + 0x100000, word & 7 == 0,
+               let candidate = UnsafeRawPointer(bitPattern: word), candidate.load(as: UInt.self) == graph {
+                outer = candidate
+                break
+            }
+        }
+        update = outer
+    }
+}
+
 /// 让“动态界面”（带 @State、@Environment 等属性的 View）重算所需的入口。
 ///
 /// iOS 16 的 DynamicBody 只有在输入值或动态属性变化时才执行 body，单独把节点标记失效会被跳过。
@@ -196,10 +229,10 @@ private struct CompatGraphInputAPI {
     }
 
     /// 节点的类型名（仅用于记录）
-    func kind(of attribute: UInt32) -> String {
+    func kind(of attribute: UInt32, limit: Int = 110) -> String {
         guard let type = UnsafeRawPointer(bitPattern: getInfo(attribute).location),
               let metadata = type.load(as: UnsafeRawPointer?.self) else { return "?" }
-        return String(String(describing: unsafeBitCast(metadata, to: Any.Type.self)).prefix(110))
+        return String(String(describing: unsafeBitCast(metadata, to: Any.Type.self)).prefix(limit))
     }
 
     /// DynamicBody 节点中保存输入编号的位置；不是 DynamicBody 或结构与预期不符时返回 nil。

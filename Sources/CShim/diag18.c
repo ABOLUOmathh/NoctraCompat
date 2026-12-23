@@ -1,3 +1,4 @@
+#include <pthread.h>
 // 调试用：异步任务跳到无效地址时，把任务与上下文链写入兼容库日志。正式版不编入。
 #include <dlfcn.h>
 #include <signal.h>
@@ -8,6 +9,7 @@
 #include <sys/ucontext.h>
 
 extern void ios16compat_note(const char *text);
+extern void ios16compat_dump_updates(void);
 static struct sigaction previous[32];
 
 static int read_words(uint64_t from, uint64_t *to, unsigned n) {
@@ -36,6 +38,7 @@ static void on_fault(int sig, siginfo_t *info, void *uc) {
     ucontext_t *u = uc;
     if (!__sync_lock_test_and_set(&once, 1)) {
         uint64_t *x = (uint64_t *)&u->uc_mcontext->__ss;
+        if (pthread_main_np()) ios16compat_dump_updates();
         dump("task", x[20], 28);
         uint64_t ctx = x[22];
         for (int i = 0; i < 6 && ctx; i++) {
