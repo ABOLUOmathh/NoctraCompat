@@ -58,3 +58,123 @@ __attribute__((constructor)) static void install(void) {
     int s[] = {SIGBUS, SIGSEGV};
     for (int i = 0; i < 2; i++) sigaction(s[i], &a, &previous[s[i]]);
 }
+
+// ---- 以下仅用于独立标识的测试版 ----
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <stdlib.h>
+
+#define MSG(ret, ...) ((ret(*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
+
+static int is_test_build(void) {
+    static int state = -1;
+    if (state < 0) {
+        CFStringRef b = CFBundleGetIdentifier(CFBundleGetMainBundle());
+        state = b && CFStringHasPrefix(b, CFSTR("local."));
+    }
+    return state;
+}
+
+// 测试版签名只含自己的钥匙串组：去掉应用写死的正式组，改用默认组，从而不触碰正式版的登录数据
+static CFDictionaryRef own_group(CFDictionaryRef q) {
+    CFMutableDictionaryRef m = CFDictionaryCreateMutableCopy(0, 0, q);
+    if (is_test_build()) CFDictionaryRemoveValue(m, kSecAttrAccessGroup);
+    return m;
+}
+
+static void *security(const char *name) {
+    return dlsym(dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY), name);
+}
+
+static OSStatus report(const char *what, OSStatus r) {
+    static int count;
+    if (r && r != errSecItemNotFound && r != errSecDuplicateItem && count++ < 20) {
+        char line[80];
+        snprintf(line, sizeof line, "%s -> %d", what, (int)r);
+        ios16compat_note(line);
+    }
+    return r;
+}
+
+#define EXPORT __attribute__((used, visibility("default")))
+EXPORT OSStatus compat_SecItemAdd(CFDictionaryRef q, CFTypeRef *out) __asm__("_SecItemAdd");
+EXPORT OSStatus compat_SecItemCopyMatching(CFDictionaryRef q, CFTypeRef *out) __asm__("_SecItemCopyMatching");
+EXPORT OSStatus compat_SecItemDelete(CFDictionaryRef q) __asm__("_SecItemDelete");
+EXPORT OSStatus compat_SecItemUpdate(CFDictionaryRef q, CFDictionaryRef a) __asm__("_SecItemUpdate");
+
+OSStatus compat_SecItemAdd(CFDictionaryRef q, CFTypeRef *out) {
+    OSStatus (*f)(CFDictionaryRef, CFTypeRef *) = security("SecItemAdd");
+    CFDictionaryRef m = own_group(q);
+    OSStatus r = f(m, out);
+    CFRelease(m);
+    return report("SecItemAdd", r);
+}
+OSStatus compat_SecItemCopyMatching(CFDictionaryRef q, CFTypeRef *out) {
+    OSStatus (*f)(CFDictionaryRef, CFTypeRef *) = security("SecItemCopyMatching");
+    CFDictionaryRef m = own_group(q);
+    OSStatus r = f(m, out);
+    CFRelease(m);
+    return report("SecItemCopyMatching", r);
+}
+OSStatus compat_SecItemDelete(CFDictionaryRef q) {
+    OSStatus (*f)(CFDictionaryRef) = security("SecItemDelete");
+    CFDictionaryRef m = own_group(q);
+    OSStatus r = f(m);
+    CFRelease(m);
+    return report("SecItemDelete", r);
+}
+OSStatus compat_SecItemUpdate(CFDictionaryRef q, CFDictionaryRef a) {
+    OSStatus (*f)(CFDictionaryRef, CFDictionaryRef) = security("SecItemUpdate");
+    CFDictionaryRef m = own_group(q), n = own_group(a);
+    OSStatus r = f(m, n);
+    CFRelease(m);
+    CFRelease(n);
+    return report("SecItemUpdate", r);
+}
+
+// 应用组共享目录改到测试版自己的 Library 下
+static id group_container(id self, SEL cmd, id group) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Library/SharedGroup", getenv("HOME") ?: "");
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(0, (const UInt8 *)path, (CFIndex)strlen(path), true);
+    MSG(BOOL, id, BOOL, id, id *)(self, sel_registerName("createDirectoryAtURL:withIntermediateDirectories:attributes:error:"),
+                                  (id)url, 1, 0, 0);
+    return MSG(id)((id)url, sel_registerName("autorelease"));
+}
+
+// 启动一段时间后保存界面结构，用于分析空白页
+static void dump_ui(void *unused) {
+    id app = MSG(id)((id)objc_getClass("UIApplication"), sel_registerName("sharedApplication"));
+    id windows = MSG(id)(app, sel_registerName("windows"));
+    CFMutableStringRef text = CFStringCreateMutable(0, 0);
+    for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)windows); i++) {
+        id w = (id)CFArrayGetValueAtIndex((CFArrayRef)windows, i);
+        CFStringRef views = (CFStringRef)MSG(id)(w, sel_registerName("recursiveDescription"));
+        id root = MSG(id)(w, sel_registerName("rootViewController"));
+        CFStringRef vcs = root ? (CFStringRef)MSG(id)(root, sel_registerName("_printHierarchy")) : CFSTR("(no root)");
+        CFStringAppendFormat(text, 0, CFSTR("== window %d\n%@\n-- controllers\n%@\n"), (int)i, views, vcs);
+    }
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/ui.txt", getenv("HOME") ?: "");
+    CFDataRef data = CFStringCreateExternalRepresentation(0, text, kCFStringEncodingUTF8, '?');
+    FILE *f = data ? fopen(path, "w") : 0;
+    if (f) {
+        fwrite(CFDataGetBytePtr(data), 1, (size_t)CFDataGetLength(data), f);
+        fclose(f);
+    }
+    if (data) CFRelease(data);
+    CFRelease(text);
+}
+
+__attribute__((constructor)) static void install_test_only(void) {
+    if (!is_test_build()) return;
+    SEL sel = sel_registerName("containerURLForSecurityApplicationGroupIdentifier:");
+    Class fm = objc_getClass("NSFileManager");
+    Method m = class_getInstanceMethod(fm, sel);
+    if (m) method_setImplementation(m, (IMP)group_container);
+    for (int t = 8; t <= 40; t += 16)
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, t * NSEC_PER_SEC), dispatch_get_main_queue(), 0, dump_ui);
+}
