@@ -41,6 +41,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatConcurrency18.swift"
   "$ROOT/Sources/SwiftCompat/CompatRangeSet.swift"
   "$ROOT/Sources/SwiftCompat/CompatAuthServices18.swift"
+  "$ROOT/Sources/SwiftCompat/CompatURL16.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUI18Core.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUI18Scroll.swift"
   "$ROOT/Sources/SwiftCompat/CompatUIKit18.swift"
