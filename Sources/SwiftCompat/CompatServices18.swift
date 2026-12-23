@@ -4,6 +4,7 @@ import Foundation
 import StoreKit
 import AppIntents
 import CoreSpotlight
+import UniformTypeIdentifiers
 
 // MARK: FinanceKit（iOS 17.4 起，且仅限部分地区）
 
@@ -196,4 +197,69 @@ extension CSSearchableIndex {
     public final func _compatIndex<T: CompatIndexedEntity>(_ entities: [T], priority: Int) async throws {}
     @_silgen_name("$sSo17CSSearchableIndexC10AppIntentsE06deleteC8Entities6ofTypeyxm_tYaKAC13IndexedEntityRzlF")
     public final func _compatDelete<T: CompatIndexedEntity>(ofType type: T.Type) async throws {}
+}
+
+// MARK: 快捷指令参数的新构造方法 → iOS 16 系统里的对应方法
+
+extension IntentParameter where Value.ValueType: AppEntity {
+    @_silgen_name("$s10AppIntents15IntentParameterCA2A0A6Entity9ValueTypeRpzrlE5title11description07requestF6Dialog0j14DisambiguationK023inputConnectionBehavior15optionsProviderACyxG10Foundation23LocalizedStringResourceV_APSgAA0cK0VSgAtA05InputnO0OYtqd__tcAA014DynamicOptionsQ0Rd__07DefaultF0_AEQYd__AFRSlufC")
+    static func _sysInit<P: DynamicOptionsProvider>(
+        title: __owned LocalizedStringResource, description: __owned LocalizedStringResource?, requestValueDialog: __owned IntentDialog?,
+        requestDisambiguationDialog: __owned IntentDialog?, inputConnectionBehavior: __owned InputConnectionBehavior,
+        optionsProvider: __owned P) -> IntentParameter<Value> where P.DefaultValue.ValueType == Value.ValueType
+
+    /// iOS 16 的这个构造方法没有默认值参数，默认值忽略
+    @_silgen_name("$s10AppIntents15IntentParameterCA2A0A6Entity9ValueTypeRpzrlE5title11description7default07requestF6Dialog0k14DisambiguationL023inputConnectionBehavior15optionsProviderACyxG10Foundation23LocalizedStringResourceV_AQSg09UnwrappedG0QzSgAA0cL0VSgAxA05InputoP0OYtqd__tcAA014DynamicOptionsR0Rd__07DefaultF0_AEQYd__AFRSlufC")
+    public static func _compatInit<P: DynamicOptionsProvider>(
+        title: __owned LocalizedStringResource, description: __owned LocalizedStringResource?, default value: __owned Value.UnwrappedType?,
+        requestValueDialog: __owned IntentDialog?, requestDisambiguationDialog: __owned IntentDialog?,
+        inputConnectionBehavior: __owned InputConnectionBehavior, optionsProvider: __owned P) -> IntentParameter<Value>
+    where P.DefaultValue.ValueType == Value.ValueType {
+        _sysInit(title: title, description: description, requestValueDialog: requestValueDialog,
+                 requestDisambiguationDialog: requestDisambiguationDialog,
+                 inputConnectionBehavior: inputConnectionBehavior, optionsProvider: optionsProvider)
+    }
+}
+
+extension IntentParameter where Value.ValueType: AppEnum {
+    @_silgen_name("$s10AppIntents15IntentParameterCA2A0A4Enum9ValueTypeRpzrlE5title11description7default07requestF6Dialog0k14DisambiguationL023inputConnectionBehavior15supportedValuesACyxG10Foundation23LocalizedStringResourceV_AQSg09UnwrappedG0QzSgYtAA0cL0VSgAxA05InputoP0OYtSayAFGtcfC")
+    static func _sysInit(
+        title: __owned LocalizedStringResource, description: __owned LocalizedStringResource?, default value: __owned Value.UnwrappedType?,
+        requestValueDialog: __owned IntentDialog?, requestDisambiguationDialog: __owned IntentDialog?,
+        inputConnectionBehavior: __owned InputConnectionBehavior, supportedValues: __owned [Value.ValueType]) -> IntentParameter<Value>
+
+    @_silgen_name("$s10AppIntents15IntentParameterCA2A0A4Enum9ValueTypeRpzrlE11description7default07requestF6Dialog0j14DisambiguationK023inputConnectionBehavior15supportedValuesACyxG10Foundation23LocalizedStringResourceVSg_09UnwrappedG0QzSgYtAA0cK0VSgAwA05InputnO0OYtSayAFGtcfC")
+    public static func _compatInit(
+        description: __owned LocalizedStringResource?, default value: __owned Value.UnwrappedType?,
+        requestValueDialog: __owned IntentDialog?, requestDisambiguationDialog: __owned IntentDialog?,
+        inputConnectionBehavior: __owned InputConnectionBehavior, supportedValues: __owned [Value.ValueType]) -> IntentParameter<Value> {
+        _sysInit(title: description ?? "", description: description, default: value, requestValueDialog: requestValueDialog,
+                 requestDisambiguationDialog: requestDisambiguationDialog,
+                 inputConnectionBehavior: inputConnectionBehavior, supportedValues: supportedValues)
+    }
+}
+
+extension IntentParameter where Value.ValueType == IntentFile {
+    @_silgen_name("$s10AppIntents15IntentParameterCA2A0C4FileV9ValueTypeRtzrlE5title11description7default09supportedG11Identifiers07requestF6Dialog23inputConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_AQSg09UnwrappedG0QzSgYtSaySSGYtAA0cN0VSgAA05InputpQ0OYttcfC")
+    static func _sysInit(
+        title: __owned LocalizedStringResource, description: __owned LocalizedStringResource?, default value: __owned Value.UnwrappedType?,
+        supportedTypeIdentifiers: __owned [String], requestValueDialog: __owned IntentDialog?,
+        inputConnectionBehavior: __owned InputConnectionBehavior) -> IntentParameter<Value>
+
+    @_silgen_name("$s10AppIntents15IntentParameterCA2A0C4FileV9ValueTypeRtzrlE5title11description7default21supportedContentTypes07requestF6Dialog23inputConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_AQSg09UnwrappedG0QzSgSay07UniformG11Identifiers6UTTypeVGAA0cO0VSgAA05InputqR0OYttcfC")
+    public static func _compatInit(
+        title: __owned LocalizedStringResource, description: __owned LocalizedStringResource?, default value: __owned Value.UnwrappedType?,
+        supportedContentTypes: __owned [UTType], requestValueDialog: __owned IntentDialog?,
+        inputConnectionBehavior: __owned InputConnectionBehavior) -> IntentParameter<Value> {
+        _sysInit(title: title, description: description, default: value,
+                 supportedTypeIdentifiers: supportedContentTypes.map(\.identifier),
+                 requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
+    }
+}
+
+extension EntityProperty where Value.ValueType == IntentPerson {
+    @_silgen_name("$s10AppIntents14EntityPropertyCA2A12IntentPersonV9ValueTypeRtzrlE5titleACyxG10Foundation23LocalizedStringResourceV_tcfC")
+    static func _sysInit(title: __owned LocalizedStringResource) -> EntityProperty<Value>
+    @_silgen_name("$s10AppIntents14EntityPropertyCA2A12IntentPersonV9ValueTypeRtzrlEACyxGycfC")
+    public static func _compatInit() -> EntityProperty<Value> { _sysInit(title: "") }
 }
