@@ -604,7 +604,120 @@ static signed char compat_app_open_url(id self, SEL _cmd, id url) {
     return 0;
 }
 
+// ---- iOS 17/18 新增方法的等效实现 ----
+#define MSGC(R, ...) ((R(*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
+
+// 返回自定义界面属性中发生变化的部分；iOS 16 没有自定义界面属性，结果恒为空
+static id compat_tc_changed_traits(id self, SEL _cmd, id other) {
+    return MSGC(id)((id)objc_getClass("NSSet"), sel_registerName("set"));
+}
+static id compat_tc_replacing(id self, SEL _cmd, id value, id trait) { return self; }
+
+static id compat_attachment_string(id self, SEL _cmd, id attachment, id attributes) {
+    id s = MSGC(id, id)((id)objc_getClass("NSAttributedString"), sel_registerName("attributedStringWithAttachment:"), attachment);
+    if (!attributes) return s;
+    typedef struct { unsigned long at, len; } range_t;
+    id m = objc_autorelease(MSGC(id)(s, sel_registerName("mutableCopy")));
+    range_t r = {0, MSGC(unsigned long)(m, sel_registerName("length"))};
+    MSGC(void, id, range_t)(m, sel_registerName("addAttributes:range:"), attributes, r);
+    return m;
+}
+
+static id compat_impact_for_view(id self, SEL _cmd, long style, id view) {
+    return objc_autorelease(MSGC(id, long)(MSGC(id)(self, sel_registerName("alloc")), sel_registerName("initWithStyle:"), style));
+}
+static id compat_feedback_for_view(id self, SEL _cmd, id view) {
+    return objc_autorelease(MSGC(id)(MSGC(id)(self, sel_registerName("alloc")), sel_registerName("init")));
+}
+
+// 按“感知时长 + 回弹”换算弹簧参数（质量为 1）
+static void compat_spring_params(double duration, double bounce, double *stiffness, double *damping) {
+    double w = 2 * 3.14159265358979323846 / (duration > 0.001 ? duration : 0.001);
+    if (bounce > 1) bounce = 1;
+    if (bounce < -0.99) bounce = -0.99;
+    *stiffness = w * w;
+    *damping = 2 * w * (bounce >= 0 ? 1 - bounce : 1 / (1 + bounce));
+}
+typedef struct { double dx, dy; } compat_vector;
+static id compat_spring_timing_init_v(id self, SEL _cmd, double duration, double bounce, compat_vector velocity) {
+    double k, c;
+    compat_spring_params(duration, bounce, &k, &c);
+    return MSGC(id, double, double, double, compat_vector)(self, sel_registerName("initWithMass:stiffness:damping:initialVelocity:"), 1.0, k, c, velocity);
+}
+static id compat_spring_timing_init(id self, SEL _cmd, double duration, double bounce) {
+    return compat_spring_timing_init_v(self, _cmd, duration, bounce, (compat_vector){0, 0});
+}
+static id compat_ca_spring_init(id self, SEL _cmd, double duration, double bounce) {
+    double k, c;
+    compat_spring_params(duration, bounce, &k, &c);
+    self = MSGC(id)(self, sel_registerName("init"));
+    MSGC(void, double)(self, sel_registerName("setMass:"), 1.0);
+    MSGC(void, double)(self, sel_registerName("setStiffness:"), k);
+    MSGC(void, double)(self, sel_registerName("setDamping:"), c);
+    MSGC(void, double)(self, sel_registerName("setDuration:"), MSGC(double)(self, sel_registerName("settlingDuration")));
+    return self;
+}
+
+static signed char compat_tab_bar_hidden(id self, SEL _cmd) {
+    return MSGC(signed char)(MSGC(id)(self, sel_registerName("tabBar")), sel_registerName("isHidden"));
+}
+static void compat_set_tab_bar_hidden_animated(id self, SEL _cmd, signed char hidden, signed char animated) {
+    MSGC(void, signed char)(MSGC(id)(self, sel_registerName("tabBar")), sel_registerName("setHidden:"), hidden);
+}
+static void compat_set_tab_bar_hidden(id self, SEL _cmd, signed char hidden) { compat_set_tab_bar_hidden_animated(self, _cmd, hidden, 0); }
+
+// 自定义协议回调可直接转给旧接口；https 回调在 iOS 16 上没有对应能力，网页仍会打开但不会自动返回
+static id compat_web_auth_init(id self, SEL _cmd, id url, id callback, id completion) {
+    id scheme = callback ? MSGC(id)(callback, sel_registerName("compatScheme")) : (id)0;
+    if (callback && !scheme) ios16compat_note("web sign-in uses an https callback, unsupported on this system");
+    return MSGC(id, id, id, id)(self, sel_registerName("initWithURL:callbackURLScheme:completionHandler:"), url, scheme, completion);
+}
+
+static id compat_web_store_for_identifier(id self, SEL _cmd, id identifier) {
+    return MSGC(id)(self, sel_registerName("nonPersistentDataStore"));
+}
+
+static void compat_install_ios17_methods(void) {
+    Class c;
+#define ADD(name, imp, types) class_addMethod(c, sel_registerName(name), (IMP)(imp), types)
+    if ((c = objc_getClass("UITraitCollection"))) {
+        ADD("changedTraitsFromTraitCollection:", compat_tc_changed_traits, "@@:@");
+        ADD("traitCollectionByReplacingObject:forTrait:", compat_tc_replacing, "@@:@@");
+    }
+    if ((c = objc_getClass("NSAttributedString"))) {
+        c = object_getClass((id)c);
+        ADD("attributedStringWithAttachment:attributes:", compat_attachment_string, "@@:@@");
+    }
+    if ((c = objc_getClass("UIImpactFeedbackGenerator"))) {
+        c = object_getClass((id)c);
+        ADD("feedbackGeneratorWithStyle:forView:", compat_impact_for_view, "@@:q@");
+    }
+    if ((c = objc_getClass("UIFeedbackGenerator"))) {
+        c = object_getClass((id)c);
+        ADD("feedbackGeneratorForView:", compat_feedback_for_view, "@@:@");
+    }
+    if ((c = objc_getClass("UISpringTimingParameters"))) {
+        ADD("initWithDuration:bounce:", compat_spring_timing_init, "@@:dd");
+        ADD("initWithDuration:bounce:initialVelocity:", compat_spring_timing_init_v, "@@:dd{CGVector=dd}");
+        ADD("initWithPerceptualDuration:bounce:", compat_spring_timing_init, "@@:dd");
+    }
+    if ((c = objc_getClass("CASpringAnimation"))) ADD("initWithPerceptualDuration:bounce:", compat_ca_spring_init, "@@:dd");
+    if ((c = objc_getClass("UITabBarController"))) {
+        ADD("isTabBarHidden", compat_tab_bar_hidden, "c@:");
+        ADD("setTabBarHidden:", compat_set_tab_bar_hidden, "v@:c");
+        ADD("setTabBarHidden:animated:", compat_set_tab_bar_hidden_animated, "v@:cc");
+    }
+    if ((c = objc_getClass("UINavigationController"))) ADD("interactiveContentPopGestureRecognizer", compat_ret_nil, "@@:");
+    if ((c = objc_getClass("ASWebAuthenticationSession"))) ADD("initWithURL:callback:completionHandler:", compat_web_auth_init, "@@:@@@?");
+    if ((c = objc_getClass("WKWebsiteDataStore"))) {
+        c = object_getClass((id)c);
+        ADD("dataStoreForIdentifier:", compat_web_store_for_identifier, "@@:@");
+    }
+#undef ADD
+}
+
 static void compat_install_objc_selectors(void) {
+    compat_install_ios17_methods();
     Class tcCls = objc_getClass("UITraitCollection");
     if (tcCls) {
         class_addMethod(tcCls, sel_registerName("sceneCaptureState"), (IMP)compat_ret_long_1, "q@:");

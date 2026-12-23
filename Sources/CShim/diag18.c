@@ -192,6 +192,50 @@ static id group_container(id self, SEL cmd, id group) {
     return MSG(id)((id)url, sel_registerName("autorelease"));
 }
 
+// 图标层取样：记录图片内容的尺寸与绘制参数，前几张另存为 PNG
+#include <CoreGraphics/CoreGraphics.h>
+static CFDataRef icon_png(CGImageRef im) {
+    CFDataRef (*png)(id) = dlsym(RTLD_DEFAULT, "UIImagePNGRepresentation");
+    id u = MSG(id, CGImageRef)((id)objc_getClass("UIImage"), sel_registerName("imageWithCGImage:"), im);
+    return png && u ? png(u) : 0;
+}
+
+static int icon_count;
+static void probe_layers(id layer, CFMutableStringRef out, int depth) {
+    if (!layer || depth > 80) return;
+    if (strstr(object_getClassName(layer), "ImageLayer")) {
+        id c = MSG(id)(layer, sel_registerName("contents"));
+        CGRect b = MSG(CGRect)(layer, sel_registerName("bounds")), r = MSG(CGRect)(layer, sel_registerName("contentsRect")),
+               k = MSG(CGRect)(layer, sel_registerName("contentsCenter"));
+        CFStringRef type = c ? CFCopyTypeIDDescription(CFGetTypeID((CFTypeRef)c)) : CFSTR("nil");
+        CFStringAppendFormat(out, 0, CFSTR("icon %d bounds %.1fx%.1f contents %@ scale %.2f gravity %@ rect %.2f,%.2f,%.2f,%.2f center %.2f,%.2f,%.2f,%.2f tint %@ mask %@ filters %@"),
+                             icon_count, b.size.width, b.size.height, type, MSG(double)(layer, sel_registerName("contentsScale")),
+                             MSG(id)(layer, sel_registerName("contentsGravity")), r.origin.x, r.origin.y, r.size.width, r.size.height,
+                             k.origin.x, k.origin.y, k.size.width, k.size.height, MSG(id)(layer, sel_registerName("contentsMultiplyColor")),
+                             MSG(id)(layer, sel_registerName("mask")), MSG(id)(layer, sel_registerName("filters")));
+        if (c && CFGetTypeID((CFTypeRef)c) == CGImageGetTypeID()) {
+            CGImageRef im = (CGImageRef)c;
+            CFStringAppendFormat(out, 0, CFSTR(" image %zux%zu bpc %zu bpp %zu alpha %d mask %d"), CGImageGetWidth(im), CGImageGetHeight(im),
+                                 CGImageGetBitsPerComponent(im), CGImageGetBitsPerPixel(im), (int)CGImageGetAlphaInfo(im), (int)CGImageIsMask(im));
+            CFDataRef png = icon_count < 12 ? icon_png(im) : 0;
+            if (png) {
+                char path[1024];
+                snprintf(path, sizeof path, "%s/Documents/icon%d.png", getenv("HOME") ?: "", icon_count);
+                FILE *f = fopen(path, "w");
+                if (f) {
+                    fwrite(CFDataGetBytePtr(png), 1, (size_t)CFDataGetLength(png), f);
+                    fclose(f);
+                }
+            }
+        } else if (c)
+            CFStringAppendFormat(out, 0, CFSTR(" value %@"), c);
+        CFStringAppend(out, CFSTR("\n"));
+        icon_count++;
+    }
+    CFArrayRef subs = (CFArrayRef)MSG(id)(layer, sel_registerName("sublayers"));
+    for (CFIndex i = 0; subs && i < CFArrayGetCount(subs); i++) probe_layers((id)CFArrayGetValueAtIndex(subs, i), out, depth + 1);
+}
+
 // 启动一段时间后保存界面结构，用于分析空白页
 static void dump_ui(void *unused) {
     id app = MSG(id)((id)objc_getClass("UIApplication"), sel_registerName("sharedApplication"));
@@ -202,6 +246,8 @@ static void dump_ui(void *unused) {
         CFStringRef views = (CFStringRef)MSG(id)(w, sel_registerName("recursiveDescription"));
         id root = MSG(id)(w, sel_registerName("rootViewController"));
         CFStringRef vcs = root ? (CFStringRef)MSG(id)(root, sel_registerName("_printHierarchy")) : CFSTR("(no root)");
+        if (i == 0) icon_count = 0;
+        probe_layers(MSG(id)(w, sel_registerName("layer")), text, 0);
         CFStringAppendFormat(text, 0, CFSTR("== window %d\n%@\n-- controllers\n%@\n"), (int)i, views, vcs);
     }
     char path[1024];

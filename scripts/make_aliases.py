@@ -10,6 +10,7 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatAnnouncementPriorityAttribute", "(extension in Accessibility):Foundation.AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute"),
     ("NoctraCompat.CompatIntentParameterDependency", "AppIntents.IntentParameterDependency"),
     ("NoctraCompat.CompatIntentProjection", "AppIntents.IntentProjection"),
     ("NoctraCompat.Compat_IntentValueRepresentable", "AppIntents._IntentValueRepresentable"),
@@ -141,6 +142,7 @@ TYPE_MAP = [
 
 # 方法/标签还原规则
 NAME_FIXUPS = [
+    (": Foundation.AttributedStringKey in NoctraCompat", ": Foundation.AttributedStringKey in Accessibility"),
     ("_c_observableWrappedValue:", "wrappedValue:"),
     ("(extension in NoctraCompat):Swift.Collection.", "(extension in Swift):Swift.Collection."),
     ("_c__insert", "_insert"),

@@ -503,6 +503,12 @@ _ios16compat_call_resolve:
 .globl "_$s10Foundation8CalendarV9ComponentO11isLeapMonthyA2EmFWC"
 "_$s10Foundation8CalendarV9ComponentO11isLeapMonthyA2EmFWC":
     .long 0
+.globl "_$s10Foundation15AttributeScopesO13AccessibilityE0D10AttributesV020AnnouncementPriorityB0O0fG0O3lowyA2JmFWC"
+"_$s10Foundation15AttributeScopesO13AccessibilityE0D10AttributesV020AnnouncementPriorityB0O0fG0O3lowyA2JmFWC":
+    .long 1
+.globl "_$s10Foundation15AttributeScopesO13AccessibilityE0D10AttributesV020AnnouncementPriorityB0O0fG0O4highyA2JmFWC"
+"_$s10Foundation15AttributeScopesO13AccessibilityE0D10AttributesV020AnnouncementPriorityB0O0fG0O4highyA2JmFWC":
+    .long 2
 .globl "_$s7Network6NWPathV17UnsatisfiedReasonO11vpnInactiveyA2EmFWC"
 "_$s7Network6NWPathV17UnsatisfiedReasonO11vpnInactiveyA2EmFWC":
     .long 0xff
