@@ -427,9 +427,12 @@ private enum CompatGraphHosts {
     }()
     private static var views: [UnsafeRawPointer: WeakView] = [:]
 
-    static func requestLayout(for attribute: UInt32) {
-        guard let (getGraph, getContext) = entry, let graph = getGraph(attribute),
-              let host = getContext(graph) else { return }
+    static func host(of attribute: UInt32) -> UnsafeRawPointer? {
+        guard let (getGraph, getContext) = entry, let graph = getGraph(attribute) else { return nil }
+        return getContext(graph)
+    }
+
+    static func requestLayout(host: UnsafeRawPointer) {
         if let known = views[host]?.view {
             known.setNeedsLayout()
             return
@@ -481,6 +484,49 @@ private enum CompatGraphHosts {
         }
         hostingClasses[ObjectIdentifier(type)] = result
         return result
+    }
+}
+
+/// 合并同一轮主线程循环内的界面失效：节点去重，每个宿主视图只请求一次布局
+private enum CompatInvalidationBatch {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var pending = Set<UInt64>()
+    nonisolated(unsafe) private static var scheduled = false
+    nonisolated(unsafe) private static var noted = Set<AnyKeyPath>()
+
+    static func add(_ weaks: Set<UInt64>) {
+        lock.lock()
+        pending.formUnion(weaks)
+        let schedule = !scheduled
+        scheduled = true
+        lock.unlock()
+        if schedule { DispatchQueue.main.async { flush() } }
+    }
+
+    static func noteLarge(_ keyPath: AnyKeyPath, _ count: Int) {
+        lock.lock()
+        let first = noted.insert(keyPath).inserted
+        lock.unlock()
+        if first { compatNote("obs-wide \(count) 个界面节点读取 \(keyPath)") }
+    }
+
+    private static func flush() {
+        lock.lock()
+        let batch = pending
+        pending.removeAll(keepingCapacity: true)
+        scheduled = false
+        lock.unlock()
+        guard let api = CompatGraphAPI.shared else { return }
+        var hosts = Set<UnsafeRawPointer>()
+        for weak in batch {
+            let attribute = api.getWeak(weak)
+            guard attribute != CompatGraphAPI.none else { continue }
+            CompatInputSwitch.markInputChanged(attribute, weak: weak, api: api)
+            api.invalidate(attribute)
+            if let host = CompatGraphHosts.host(of: attribute) { hosts.insert(host) }
+            if CompatObservationTrace.enabled, api.input?.kind(of: attribute).contains("RootView>") == true { root.follow(weak, api) }
+        }
+        for host in hosts { CompatGraphHosts.requestLayout(host: host) }
     }
 }
 
@@ -539,18 +585,9 @@ private final class CompatObservationStorage: @unchecked Sendable {
             }
         }
         guard let pending = pending, !pending.isEmpty else { return 0 }
-        // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行
-        DispatchQueue.main.async {
-            guard let api = CompatGraphAPI.shared else { return }
-            for weak in pending {
-                let attribute = api.getWeak(weak)
-                guard attribute != CompatGraphAPI.none else { continue }
-                CompatInputSwitch.markInputChanged(attribute, weak: weak, api: api)
-                api.invalidate(attribute)
-                CompatGraphHosts.requestLayout(for: attribute)
-                if CompatObservationTrace.enabled, api.input?.kind(of: attribute).contains("RootView>") == true { root.follow(weak, api) }
-            }
-        }
+        if pending.count > 500 { CompatInvalidationBatch.noteLarge(keyPath, pending.count) }
+        // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行；同一轮内的所有通知合并去重
+        CompatInvalidationBatch.add(pending)
         return pending.count
     }
 }
