@@ -720,9 +720,29 @@ static void compat_request_reminders(id self, SEL _cmd, id completion) {
     MSGC(void, unsigned long, id)(self, sel_registerName("requestAccessToEntityType:completion:"), 1, completion);
 }
 
+static signed char compat_zoom_animating(id self, SEL _cmd) {
+    return MSGC(signed char)(self, sel_registerName("isZoomBouncing"));
+}
+static void compat_perform_primary(id self, SEL _cmd) {
+    MSGC(void, unsigned long)(self, sel_registerName("sendActionsForControlEvents:"), 1UL << 13);
+}
+static id compat_pencil_init(id self, SEL _cmd, id delegate) {
+    self = MSGC(id)(self, sel_registerName("init"));
+    MSGC(void, id)(self, sel_registerName("setDelegate:"), delegate);
+    return self;
+}
+static long compat_js_int64(id self, SEL _cmd) {
+    double v = MSGC(double)(self, sel_registerName("toDouble"));
+    return v != v || v >= 9.2e18 || v <= -9.2e18 ? 0 : (long)v;
+}
+typedef struct { double a, b, c, d, tx, ty; } compat_transform;
+static compat_transform compat_identity(id self, SEL _cmd) { return (compat_transform){1, 0, 0, 1, 0, 0}; }
+
 static void compat_install_ios17_methods(void) {
     Class c;
-#define ADD(name, imp, types) class_addMethod(c, sel_registerName(name), (IMP)(imp), types)
+// 系统已有（含父类、私有实现）时不覆盖
+#define ADD(name, imp, types) do { SEL s_ = sel_registerName(name); \
+        if (!class_respondsToSelector(c, s_)) class_addMethod(c, s_, (IMP)(imp), types); } while (0)
     if ((c = objc_getClass("UITraitCollection"))) {
         ADD("changedTraitsFromTraitCollection:", compat_tc_changed_traits, "@@:@");
         ADD("traitCollectionByReplacingObject:forTrait:", compat_tc_replacing, "@@:@@");
@@ -760,6 +780,11 @@ static void compat_install_ios17_methods(void) {
     if ((c = objc_getClass("UIScrollView"))) {
         ADD("isScrollAnimating", compat_scroll_animating, "c@:");
         ADD("stopScrollingAndZooming", compat_scroll_stop, "v@:");
+        ADD("isZoomAnimating", compat_zoom_animating, "c@:");
+        ADD("bouncesHorizontally", compat_ret_yes, "c@:");
+        ADD("setBouncesHorizontally:", compat_noop_bool, "v@:c");
+        ADD("bouncesVertically", compat_ret_yes, "c@:");
+        ADD("setBouncesVertically:", compat_noop_bool, "v@:c");
         ADD("transfersHorizontalScrollingToParent", compat_ret_yes, "c@:");
         ADD("setTransfersHorizontalScrollingToParent:", compat_noop_bool, "v@:c");
         ADD("transfersVerticalScrollingToParent", compat_ret_yes, "c@:");
@@ -774,6 +799,10 @@ static void compat_install_ios17_methods(void) {
         ADD("isResponsiveCaptureSupported", compat_ret_no, "c@:");
         ADD("isResponsiveCaptureEnabled", compat_ret_no, "c@:");
         ADD("setResponsiveCaptureEnabled:", compat_noop_bool, "v@:c");
+        ADD("isZeroShutterLagSupported", compat_ret_no, "c@:");
+        ADD("setZeroShutterLagEnabled:", compat_noop_bool, "v@:c");
+        ADD("isFastCapturePrioritizationSupported", compat_ret_no, "c@:");
+        ADD("setFastCapturePrioritizationEnabled:", compat_noop_bool, "v@:c");
     }
     if ((c = objc_getClass("EKEventStore"))) {
         ADD("requestFullAccessToEventsWithCompletion:", compat_request_events, "v@:@?");
@@ -784,6 +813,85 @@ static void compat_install_ios17_methods(void) {
         ADD("setAccessibilityFrameBlock:", compat_noop_1, "v@:@?");
         ADD("setAccessibilityHeaderElementsBlock:", compat_noop_1, "v@:@?");
     }
+    // 仅需安全默认值的新增方法
+    if ((c = objc_getClass("UIControl"))) {
+        ADD("performPrimaryAction", compat_perform_primary, "v@:");
+    }
+    if ((c = objc_getClass("UITextView"))) {
+        ADD("borderStyle", compat_ret_long_0, "q@:");
+        ADD("setBorderStyle:", compat_noop_long, "v@:q");
+    }
+    if ((c = objc_getClass("UIMenuElement"))) {
+        ADD("selectedImage", compat_ret_nil, "@@:");
+        ADD("setSelectedImage:", compat_noop_1, "v@:@");
+    }
+    if ((c = objc_getClass("UIPageControl"))) {
+        ADD("progress", compat_ret_nil, "@@:");
+        ADD("setProgress:", compat_noop_1, "v@:@");
+    }
+    if ((c = objc_getClass("UIPencilInteraction"))) {
+        ADD("initWithDelegate:", compat_pencil_init, "@@:@");
+    }
+    if ((c = objc_getClass("UITabBarController"))) {
+        ADD("mode", compat_ret_long_0, "q@:");
+        ADD("setMode:", compat_noop_long, "v@:q");
+    }
+    if ((c = objc_getClass("UIImageConfiguration"))) {
+        ADD("locale", compat_ret_nil, "@@:");
+    }
+    if ((c = objc_getClass("UITextSelectionRect"))) {
+        ADD("transform", compat_identity, "{CGAffineTransform=dddddd}@:");
+    }
+    if ((c = objc_getClass("UIAccessibilityCustomAction"))) {
+        ADD("category", compat_ret_nil, "@@:");
+        ADD("setCategory:", compat_noop_1, "v@:@");
+    }
+    if ((c = objc_getClass("AVAudioSession"))) {
+        ADD("renderingMode", compat_ret_long_0, "q@:");
+    }
+    if ((c = objc_getClass("AVAudioFile"))) {
+        ADD("close", compat_noop_0, "v@:");
+    }
+    if ((c = objc_getClass("AVContentKey"))) {
+        ADD("revoke", compat_noop_0, "v@:");
+    }
+    if ((c = objc_getClass("PHPickerConfiguration"))) {
+        ADD("mode", compat_ret_long_0, "q@:");
+        ADD("setMode:", compat_noop_long, "v@:q");
+    }
+    if ((c = objc_getClass("MKMapItem"))) {
+        ADD("identifier", compat_ret_nil, "@@:");
+    }
+    if ((c = objc_getClass("WKWebsiteDataStore"))) {
+        ADD("identifier", compat_ret_nil, "@@:");
+    }
+    if ((c = objc_getClass("WKNavigationAction"))) {
+        ADD("modifierFlags", compat_ret_long_0, "q@:");
+    }
+    if ((c = objc_getClass("MXCrashDiagnostic"))) {
+        ADD("exceptionReason", compat_ret_nil, "@@:");
+    }
+    if ((c = objc_getClass("MXDiagnostic"))) {
+        ADD("signpostData", compat_ret_nil, "@@:");
+    }
+    if ((c = objc_getClass("MXMetaData"))) {
+        ADD("isTestFlightApp", compat_ret_no, "c@:");
+        ADD("lowPowerModeEnabled", compat_ret_no, "c@:");
+    }
+    if ((c = objc_getClass("PHPickerConfiguration"))) {
+        ADD("disabledCapabilities", compat_ret_long_0, "Q@:");
+        ADD("setDisabledCapabilities:", compat_noop_long, "v@:Q");
+        ADD("edgesWithoutContentMargins", compat_ret_long_0, "Q@:");
+        ADD("setEdgesWithoutContentMargins:", compat_noop_long, "v@:Q");
+    }
+    if ((c = objc_getClass("NSObject"))) ADD("setAccessibilityCustomContentBlock:", compat_noop_1, "v@:@?");
+    if ((c = objc_getClass("UIListContentImageProperties"))) {
+        ADD("strokeColor", compat_ret_nil, "@@:");
+        ADD("setStrokeColor:", compat_noop_1, "v@:@");
+        ADD("strokeWidth", compat_ret_double_0, "d@:");
+        ADD("setStrokeWidth:", compat_noop_double, "v@:d");
+    }
+    if ((c = objc_getClass("JSValue"))) ADD("toInt64", compat_js_int64, "q@:");
 #undef ADD
 }
 
