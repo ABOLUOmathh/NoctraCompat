@@ -820,6 +820,7 @@ extension Section {
 }
 
 /// 排查开关：App 的 Documents/compat_off_<名称>.flag 存在时关闭对应兼容实现（首次查询后缓存，重启 App 生效）
+/// 注意：开关只能改变参数，不能改变兼容函数的返回类型（App 依赖原类型，改了会闪退）
 enum CompatSwitch {
     nonisolated(unsafe) private static var cache: [String: Bool] = [:]
     private static let lock = NSLock()
