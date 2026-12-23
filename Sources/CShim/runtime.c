@@ -1274,3 +1274,68 @@ static void compat_install_selector_safety_net(void) {
     if (mi) g_orig_fwd_inst = method_setImplementation(mi, (IMP)compat_fwd_inst);
     if (mc) g_orig_fwd_cls = method_setImplementation(mc, (IMP)compat_fwd_cls);
 }
+
+// ----------------------------------------------------------------------------
+// 子控制器覆盖特征的“只有环境变化”节流（iOS 16.0–16.3 布局死循环）
+// iOS 16 的 SwiftUI 把 SwiftUI 环境藏在 UITraitCollection 里传给子控制器。某些页面里环境每次更新都被视为新值，
+// 于是：布局 → 给子控制器设覆盖特征（可见特征完全相同，只有隐藏的环境不同）→ UIKit 视为特征变化、整条视图链标记重新布局
+// → 子控制器里的 SwiftUI 从特征取到“新”环境又重算 → 下一帧再来，主线程 100%（“自定义”页卡死）。
+// 处理：新旧特征描述（去掉地址后）完全相同时视为“只有环境变化”；同一子控制器 1 秒内超过 10 次时，每 0.5 秒最多放行一次。
+// 可见特征（深浅色、字号、尺寸类别等）的真实变化不受影响，环境变化最多延迟 0.5 秒送达。
+// ----------------------------------------------------------------------------
+static IMP g_orig_set_override_traits;
+static volatile int g_trait_throttle_logged;
+typedef struct { void *child; double windowStart; int count; double lastPass; } compat_trait_slot;
+static compat_trait_slot g_trait_slots[32];
+
+static double compat_now_seconds(void) { return CFAbsoluteTimeGetCurrent(); }
+
+static const char *compat_trait_body(id tc, char *buf, size_t len) {
+    if (!tc) return NULL;
+    id d = ((id (*)(id, SEL))objc_msgSend)(tc, sel_registerName("description"));
+    const char *c = d ? ((const char *(*)(id, SEL))objc_msgSend)(d, sel_registerName("UTF8String")) : NULL;
+    if (!c) return NULL;
+    const char *semi = strchr(c, ';');
+    snprintf(buf, len, "%s", semi ? semi : c);
+    return buf;
+}
+
+static void compat_set_override_traits(id self, SEL _cmd, id traits, id child) {
+    id old = child ? ((id (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("overrideTraitCollectionForChildViewController:"), child) : nil;
+    if (traits && old && !((BOOL (*)(id, SEL, id))objc_msgSend)(traits, sel_registerName("isEqual:"), old)) {
+        char a[1024], b[1024];
+        const char *na = compat_trait_body(traits, a, sizeof a), *nb = compat_trait_body(old, b, sizeof b);
+        if (na && nb && strcmp(na, nb) == 0) {
+            double now = compat_now_seconds();
+            compat_trait_slot *slot = NULL, *oldest = &g_trait_slots[0];
+            for (int i = 0; i < 32; i++) {
+                if (g_trait_slots[i].child == (void *)child) { slot = &g_trait_slots[i]; break; }
+                if (g_trait_slots[i].windowStart < oldest->windowStart) oldest = &g_trait_slots[i];
+            }
+            if (!slot) { slot = oldest; memset(slot, 0, sizeof *slot); slot->child = (void *)child; slot->windowStart = now; }
+            if (now - slot->windowStart > 1.0) { slot->windowStart = now; slot->count = 0; }
+            slot->count++;
+            if (slot->count > 10) {
+                if (now - slot->lastPass < 0.5) {
+                    if (g_trait_throttle_logged < 20) {
+                        g_trait_throttle_logged++;
+                        char line[300];
+                        snprintf(line, sizeof line, "[iOS16Compat] 子控制器特征只有环境变化且过于频繁，已节流: %s -> %s",
+                                 object_getClassName(self), object_getClassName(child));
+                        ios16compat_note(line);
+                    }
+                    return;
+                }
+            }
+            slot->lastPass = now;
+        }
+    }
+    ((void (*)(id, SEL, id, id))g_orig_set_override_traits)(self, _cmd, traits, child);
+}
+
+__attribute__((constructor))
+static void compat_install_override_trait_throttle(void) {
+    Class vc = objc_getClass("UIViewController");
+    Method m = vc ? class_getInstanceMethod(vc, sel_registerName("setOverrideTraitCollection:forChildViewController:")) : NULL;
+    if (m) g_orig_set_override_traits = method_setImplementation(m, (IMP)compat_set_override_traits);
+}
