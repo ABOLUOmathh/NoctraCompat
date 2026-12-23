@@ -10,6 +10,21 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatFinanceAuthorizationStatus", "FinanceKit.AuthorizationStatus"),
+    ("NoctraCompat.CompatFinanceStore", "FinanceKit.FinanceStore"),
+    ("NoctraCompat.CompatPurchaseIntent", "StoreKit.PurchaseIntent"),
+    ("NoctraCompat.CompatTransactionReason", "StoreKit.Transaction.Reason"),
+    ("NoctraCompat.CompatIndexedEntity", "AppIntents.IndexedEntity"),
+    ("NoctraCompat.CompatAssistantSchemaIntent", "AppIntents.AssistantSchemaIntent"),
+    ("NoctraCompat.CompatAssistantSchemaEntity", "AppIntents.AssistantSchemaEntity"),
+    ("NoctraCompat.CompatAssistantSchemaEnum", "AppIntents.AssistantSchemaEnum"),
+    ("NoctraCompat.CompatAssistantIntent", "AppIntents.AssistantIntent"),
+    ("NoctraCompat.CompatAssistantEntity", "AppIntents.AssistantEntity"),
+    ("NoctraCompat.CompatAssistantEnum", "AppIntents.AssistantEnum"),
+    ("NoctraCompat.CompatAudioRecordingIntent", "AppIntents.AudioRecordingIntent"),
+    ("NoctraCompat.CompatLiveActivityIntent", "AppIntents.LiveActivityIntent"),
+    ("NoctraCompat.CompatControlConfigurationIntent", "AppIntents.ControlConfigurationIntent"),
+    ("NoctraCompat.CompatForegroundContinuableIntent", "AppIntents.ForegroundContinuableIntent"),
     ("NoctraCompat.CompatUITraitBridgedEnvironmentKey", "SwiftUI.UITraitBridgedEnvironmentKey"),
     ("NoctraCompat.CompatControlCenter", "WidgetKit.ControlCenter"),
     ("NoctraCompat.CompatControlInfo", "WidgetKit.ControlInfo"),
@@ -214,7 +229,7 @@ def canonical_loose(s: str) -> str:
     s = s.replace("(extension in _AppIntents_SwiftUI):", "")
     s = s.replace("(extension in Vision):", "")
     # 忽略协议遵循描述符/见证表末尾的 " in <Module>" 归属模块名
-    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency|Translation|_Translation_SwiftUI|WidgetKit|AppIntents|_AppIntents_SwiftUI|Vision|Swift|Dispatch|DeveloperToolsSupport|Accessibility|MarketplaceKit)$", "", s)
+    s = re.sub(r" in (SwiftUI|UIKit|Symbols|Network|Observation|NoctraCompat|Foundation|TipKit|CloudKit|_Concurrency|Translation|_Translation_SwiftUI|WidgetKit|AppIntents|_AppIntents_SwiftUI|Vision|Swift|Dispatch|DeveloperToolsSupport|Accessibility|MarketplaceKit|StoreKit|FinanceKit)$", "", s)
     s = s.replace("CoreFoundation.CGFloat", "CoreGraphics.CGFloat")
     s = s.replace("CoreFoundation.CGPoint", "CoreGraphics.CGPoint")
     s = s.replace("CoreFoundation.CGSize", "CoreGraphics.CGSize")

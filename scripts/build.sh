@@ -44,6 +44,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatUIKit18.swift"
   "$ROOT/Sources/SwiftCompat/CompatMisc18.swift"
   "$ROOT/Sources/SwiftCompat/CompatTabs18.swift"
+  "$ROOT/Sources/SwiftCompat/CompatServices18.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
