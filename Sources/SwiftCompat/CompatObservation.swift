@@ -8,6 +8,7 @@ import UIKit
 //   - Observation.ObservationRegistrar (Mn, Ma, init, access, willSet, didSet, withMutation)
 // ============================================================================
 
+// 观察变更：更新中自我写入不通知自己，并对同一属性的高频通知节流（见 CompatChangeStorm）
 public protocol CompatObservable {}
 
 // 仅测试版（标识以 local. 开头）记录读取与变更，用于排查界面不刷新
