@@ -132,7 +132,7 @@ BoxPair swift_allocError(const void *type, const void *witness, void *initial, b
         name = dlsym(h, "swift_getTypeName");
         real = dlsym(h, "swift_allocError");
     }
-    if (is_test_build() && count++ < 80) {
+    if (is_test_build() && count++ < 400) {
         void *f[14];
         int n = backtrace(f, 14);
         TypeName t = name(type, true);
@@ -292,7 +292,7 @@ __attribute__((constructor(101))) static void install_exception_log(void) {
 // 仅测试版：记录读取系统版本的调用位置（用于定位应用内的系统版本门槛）
 static void note_caller(const char *what) {
     static int count;
-    if (count++ >= 60) return;
+    if (count++ >= 400) return;
     void *f[10];
     int n = backtrace(f, 10);
     char line[300];
@@ -332,8 +332,80 @@ static void trace_version_reads(void) {
         orig_os_version_string = (void *)method_setImplementation(m, (IMP)trace_os_version_string);
 }
 
+// 仅测试版：记录 App Attest 各步结果与弹窗（只观察，不改变参数和结果）
+static const char *objc_utf8(id o) {
+    if (!o) return "(nil)";
+    id d = ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("description"));
+    const char *c = d ? ((const char *(*)(id, SEL))objc_msgSend)(d, sel_registerName("UTF8String")) : 0;
+    return c ? c : "?";
+}
+static void note_error(const char *what, id obj, id err) {
+    char line[600];
+    if (err) {
+        id domain = ((id (*)(id, SEL))objc_msgSend)(err, sel_registerName("domain"));
+        long code = ((long (*)(id, SEL))objc_msgSend)(err, sel_registerName("code"));
+        id desc = ((id (*)(id, SEL))objc_msgSend)(err, sel_registerName("localizedDescription"));
+        snprintf(line, sizeof line, "attest %s: 失败 %s %ld %.300s", what, objc_utf8(domain), code, objc_utf8(desc));
+    } else {
+        unsigned long len = 0;
+        if (obj && ((signed char (*)(id, SEL, SEL))objc_msgSend)(obj, sel_registerName("respondsToSelector:"), sel_registerName("length")))
+            len = ((unsigned long (*)(id, SEL))objc_msgSend)(obj, sel_registerName("length"));
+        snprintf(line, sizeof line, "attest %s: 成功 结果长度 %lu", what, len);
+    }
+    ios16compat_note(line);
+}
+static signed char (*orig_attest_supported)(id, SEL);
+static void (*orig_attest_generate)(id, SEL, void (^)(id, id));
+static void (*orig_attest_attest)(id, SEL, id, id, void (^)(id, id));
+static void (*orig_attest_assert)(id, SEL, id, id, void (^)(id, id));
+static signed char trace_attest_supported(id self, SEL c) {
+    signed char r = orig_attest_supported(self, c);
+    char t[60];
+    snprintf(t, sizeof t, "attest isSupported = %d", r);
+    ios16compat_note(t);
+    return r;
+}
+static void trace_attest_generate(id self, SEL c, void (^done)(id, id)) {
+    orig_attest_generate(self, c, ^(id key, id err) { note_error("generateKey", key, err); if (done) done(key, err); });
+}
+static void trace_attest_attest(id self, SEL c, id key, id hash, void (^done)(id, id)) {
+    orig_attest_attest(self, c, key, hash, ^(id obj, id err) { note_error("attestKey", obj, err); if (done) done(obj, err); });
+}
+static void trace_attest_assert(id self, SEL c, id key, id hash, void (^done)(id, id)) {
+    orig_attest_assert(self, c, key, hash, ^(id obj, id err) { note_error("generateAssertion", obj, err); if (done) done(obj, err); });
+}
+static id (*orig_alert_make)(id, SEL, id, id, long);
+static id trace_alert_make(id self, SEL c, id title, id message, long style) {
+    char t[700];
+    snprintf(t, sizeof t, "alert 标题=%.200s 内容=%.300s", objc_utf8(title), objc_utf8(message));
+    ios16compat_note(t);
+    note_caller("alert");
+    return orig_alert_make(self, c, title, message, style);
+}
+static void trace_attest(void) {
+    Class k = objc_getClass("DCAppAttestService");
+    Method m;
+    if (k) {
+        if ((m = class_getInstanceMethod(k, sel_registerName("isSupported"))))
+            orig_attest_supported = (void *)method_setImplementation(m, (IMP)trace_attest_supported);
+        if ((m = class_getInstanceMethod(k, sel_registerName("generateKeyWithCompletionHandler:"))))
+            orig_attest_generate = (void *)method_setImplementation(m, (IMP)trace_attest_generate);
+        if ((m = class_getInstanceMethod(k, sel_registerName("attestKey:clientDataHash:completionHandler:"))))
+            orig_attest_attest = (void *)method_setImplementation(m, (IMP)trace_attest_attest);
+        if ((m = class_getInstanceMethod(k, sel_registerName("generateAssertion:clientDataHash:completionHandler:"))))
+            orig_attest_assert = (void *)method_setImplementation(m, (IMP)trace_attest_assert);
+    } else {
+        ios16compat_note("attest DCAppAttestService 类不存在");
+    }
+    Class ac = objc_getClass("UIAlertController");
+    if (ac && (m = class_getClassMethod(ac, sel_registerName("alertControllerWithTitle:message:preferredStyle:"))))
+        orig_alert_make = (void *)method_setImplementation(m, (IMP)trace_alert_make);
+}
+
 __attribute__((constructor)) static void install_test_only(void) {
     if (!is_test_build()) return;
+    dlopen("/System/Library/Frameworks/DeviceCheck.framework/DeviceCheck", RTLD_LAZY);
+    trace_attest();
     trace_version_reads();
     SEL sel = sel_registerName("containerURLForSecurityApplicationGroupIdentifier:");
     Class fm = objc_getClass("NSFileManager");
