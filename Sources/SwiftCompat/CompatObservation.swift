@@ -102,6 +102,7 @@ private enum CompatChangeStorm {
 }
 
 /// 比较写入前后值时读取属性：此期间的读取不登记为界面依赖
+/// （只比较类对象上的属性；值类型主体或超过 256 字节的属性仍按原逻辑通知）
 private enum CompatQuietRead {
     private static let key: pthread_key_t = {
         var k = pthread_key_t()
