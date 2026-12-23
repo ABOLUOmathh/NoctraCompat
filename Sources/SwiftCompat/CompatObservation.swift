@@ -26,6 +26,26 @@ private enum CompatObservationTrace {
         lock.unlock()
         if n == 1 && total < 900 { compatNote("obs " + line) }
     }
+
+    nonisolated(unsafe) private static var ordered = 0
+    /// 根界面相关模型：按发生顺序完整记录
+    static func sequence(_ subject: Any.Type, _ text: @autoclosure () -> String) {
+        guard enabled else { return }
+        let name = String(describing: subject)
+        guard name == "RootViewModel" || name == "LoggedInViewModel" || name == "ChatGPTAppReadiness" || name == "root" else { return }
+        lock.lock()
+        ordered += 1
+        let n = ordered
+        lock.unlock()
+        if n < 400 { compatNote("seq \(n) \(name) " + text()) }
+    }
+    static func long(_ text: @autoclosure () -> String) {
+        guard enabled else { return }
+        var rest = Substring(text())
+        while !rest.isEmpty { compatNote("typ " + rest.prefix(380)); rest = rest.dropFirst(380) }
+    }
+}
+private enum root {
 }
 
 /// 内部可观察变更广播通知名（供需要时驱动 UI 刷新）
@@ -143,6 +163,13 @@ private struct CompatGraphInputAPI {
         setIndirect = unsafeBitCast(setSource, to: SetIndirect.self)
     }
 
+    /// 节点输出值的完整类型（仅用于记录）
+    func value(of attribute: UInt32) -> String {
+        guard let type = UnsafeRawPointer(bitPattern: getInfo(attribute).location),
+              let metadata = type.load(fromByteOffset: 8, as: UnsafeRawPointer?.self) else { return "?" }
+        return String(describing: unsafeBitCast(metadata, to: Any.Type.self))
+    }
+
     /// 节点的类型名（仅用于记录）
     func kind(of attribute: UInt32) -> String {
         guard let type = UnsafeRawPointer(bitPattern: getInfo(attribute).location),
@@ -185,6 +212,8 @@ private enum CompatInputSwitch {
             return
         }
         CompatObservationTrace.log("switch \(input.kind(of: attribute))")
+        CompatObservationTrace.sequence(root.self, "switch #\(attribute) again=\(entries[weak] != nil) slot=\(slot.pointee) \(input.kind(of: attribute).prefix(70))")
+        if entries[weak] == nil { CompatObservationTrace.long("#\(attribute) " + input.value(of: attribute)) }
         if let entry = entries[weak], slot.pointee == entry.indirect {
             // 先换到别的位置再换回来：值不变，但下游输入被标记为已变化
             input.setIndirect(entry.indirect, entry.alternate)
@@ -330,6 +359,7 @@ public struct CompatObservationRegistrar: Sendable {
     ) {
         CompatAccessList.current?.reads.append((storage, keyPath))
         let tracked = storage.recordRead(keyPath)
+        CompatObservationTrace.sequence(Subject.self, "read \(type(of: keyPath)) \(tracked)")
         CompatObservationTrace.log("read \(Subject.self) \(tracked) \(Thread.isMainThread ? "main" : "bg")")
     }
 
@@ -345,6 +375,7 @@ public struct CompatObservationRegistrar: Sendable {
         keyPath: KeyPath<Subject, Member>
     ) {
         let n = storage.notifyChange(keyPath)
+        CompatObservationTrace.sequence(Subject.self, "change \(type(of: keyPath)) readers=\(n)")
         CompatObservationTrace.log("change \(Subject.self) readers=\(n)")
     }
 
