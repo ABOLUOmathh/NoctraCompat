@@ -738,6 +738,48 @@ static long compat_js_int64(id self, SEL _cmd) {
 typedef struct { double a, b, c, d, tx, ty; } compat_transform;
 static compat_transform compat_identity(id self, SEL _cmd) { return (compat_transform){1, 0, 0, 1, 0, 0}; }
 
+// iOS 17 UITraitCollection 按特征类取值：-valueForCGFloatTrait: / -valueForNSIntegerTrait: / -objectForTrait:
+// 系统特征按类名对应到 iOS 16 已有属性；App 自定义特征取其 +defaultValue
+static const char *compat_trait_prop(Class trait) {
+    static const char *map[][2] = {
+        {"UITraitDisplayScale", "displayScale"}, {"UITraitUserInterfaceStyle", "userInterfaceStyle"},
+        {"UITraitHorizontalSizeClass", "horizontalSizeClass"}, {"UITraitVerticalSizeClass", "verticalSizeClass"},
+        {"UITraitUserInterfaceIdiom", "userInterfaceIdiom"}, {"UITraitLayoutDirection", "layoutDirection"},
+        {"UITraitDisplayGamut", "displayGamut"}, {"UITraitAccessibilityContrast", "accessibilityContrast"},
+        {"UITraitUserInterfaceLevel", "userInterfaceLevel"}, {"UITraitLegibilityWeight", "legibilityWeight"},
+        {"UITraitActiveAppearance", "activeAppearance"}, {"UITraitPreferredContentSizeCategory", "preferredContentSizeCategory"},
+        {"UITraitToolbarItemPresentationSize", "toolbarItemPresentationSize"}, {"UITraitImageDynamicRange", "imageDynamicRange"},
+        {"UITraitTypesettingLanguage", "typesettingLanguage"}, {"UITraitSceneCaptureState", "sceneCaptureState"},
+    };
+    const char *n = trait ? class_getName(trait) : NULL;
+    if (!n) return NULL;
+    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
+        if (strcmp(n, map[i][0]) == 0) return map[i][1];
+    return NULL;
+}
+static int compat_trait_can(id obj, const char *sel) {
+    return obj && sel && class_respondsToSelector(object_getClass(obj), sel_registerName(sel));
+}
+static double compat_tc_cgfloat(id self, SEL _cmd, Class trait) {
+    const char *p = compat_trait_prop(trait);
+    if (compat_trait_can(self, p)) return ((double (*)(id, SEL))objc_msgSend)(self, sel_registerName(p));
+    if (compat_trait_can((id)trait, "defaultValue")) return ((double (*)(id, SEL))objc_msgSend)((id)trait, sel_registerName("defaultValue"));
+    return 0;
+}
+static long compat_tc_integer(id self, SEL _cmd, Class trait) {
+    const char *p = compat_trait_prop(trait);
+    if (compat_trait_can(self, p)) return ((long (*)(id, SEL))objc_msgSend)(self, sel_registerName(p));
+    if (compat_trait_can((id)trait, "defaultValue")) return ((long (*)(id, SEL))objc_msgSend)((id)trait, sel_registerName("defaultValue"));
+    return 0;
+}
+static id compat_tc_object(id self, SEL _cmd, Class trait) {
+    const char *p = compat_trait_prop(trait);
+    if (compat_trait_can(self, p) && strcmp(p, "preferredContentSizeCategory") == 0)
+        return ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName(p));
+    if (compat_trait_can((id)trait, "defaultValue")) return ((id (*)(id, SEL))objc_msgSend)((id)trait, sel_registerName("defaultValue"));
+    return nil;
+}
+
 static void compat_install_ios17_methods(void) {
     Class c;
 // 系统已有（含父类、私有实现）时不覆盖
@@ -751,6 +793,9 @@ static void compat_install_ios17_methods(void) {
     if ((c = objc_getClass("UITraitCollection"))) {
         ADD("changedTraitsFromTraitCollection:", compat_tc_changed_traits, "@@:@");
         ADD("traitCollectionByReplacingObject:forTrait:", compat_tc_replacing, "@@:@@");
+        ADD("valueForCGFloatTrait:", compat_tc_cgfloat, "d@:#");
+        ADD("valueForNSIntegerTrait:", compat_tc_integer, "q@:#");
+        ADD("objectForTrait:", compat_tc_object, "@@:#");
     }
     if ((c = objc_getClass("NSAttributedString"))) {
         c = object_getClass((id)c);
