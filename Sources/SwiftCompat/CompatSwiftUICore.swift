@@ -832,4 +832,10 @@ enum CompatSwitch {
         cache[name] = v
         return v
     }
+    nonisolated(unsafe) private static var noted = Set<String>()
+    /// 每种信息只记一次日志
+    static func noteOnce(_ text: String) {
+        lock.lock(); let first = noted.insert(text).inserted; lock.unlock()
+        if first { compatOnChangeNote("switch-note " + text) }
+    }
 }

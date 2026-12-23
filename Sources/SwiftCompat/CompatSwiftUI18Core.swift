@@ -391,7 +391,11 @@ extension CompatMatchedTransitionSourceConfiguration {
 
 extension View {
     public func _c_toolbarTitleDisplayMode(_ mode: CompatToolbarTitleDisplayMode) -> some View {
-        self.navigationBarTitleDisplayMode(mode.raw == 0 ? .automatic : (mode.raw == 1 ? .large : .inline))
+        // 排查开关（只换参数，不改返回类型）：titleauto = 一律 automatic，titlelarge = 一律 large
+        let mapped: NavigationBarItem.TitleDisplayMode = mode.raw == 0 ? .automatic : (mode.raw == 1 ? .large : .inline)
+        let chosen: NavigationBarItem.TitleDisplayMode = CompatSwitch.off("titleauto") ? .automatic : (CompatSwitch.off("titlelarge") ? .large : mapped)
+        CompatSwitch.noteOnce("titlemode raw=\(mode.raw)")
+        return self.navigationBarTitleDisplayMode(chosen)
     }
     public func _c_toolbar(removing kind: CompatToolbarDefaultItemKind?) -> some View { self }
     public func _c_toolbarVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
