@@ -738,11 +738,62 @@ static long compat_js_int64(id self, SEL _cmd) {
 typedef struct { double a, b, c, d, tx, ty; } compat_transform;
 static compat_transform compat_identity(id self, SEL _cmd) { return (compat_transform){1, 0, 0, 1, 0, 0}; }
 
+// iOS 17 创建网址时可自动转义非法字符：旧系统先按原样创建，失败再转义后创建
+static id compat_url_escaped(id str, signed char encode) {
+    if (!str || !encode) return str;
+    static id legal, legal_no_pct;
+    if (!legal) {
+        Class cs = objc_getClass("NSCharacterSet"), ns = objc_getClass("NSString");
+        SEL mk = sel_registerName("characterSetWithCharactersInString:"), cstr = sel_registerName("stringWithUTF8String:");
+        const char *chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;=";
+        char with_pct[128];
+        snprintf(with_pct, sizeof with_pct, "%s%%", chars);
+        legal_no_pct = MSGC(id, id)((id)cs, mk, MSGC(id, const char *)((id)ns, cstr, chars));
+        legal = MSGC(id, id)((id)cs, mk, MSGC(id, const char *)((id)ns, cstr, with_pct));
+        MSGC(id)(legal, sel_registerName("retain")); MSGC(id)(legal_no_pct, sel_registerName("retain"));
+    }
+    return MSGC(id, id)(str, sel_registerName("stringByAddingPercentEncodingWithAllowedCharacters:"), legal);
+}
+static id compat_url_escaped_all(id str) {
+    compat_url_escaped(0, 0);
+    Class cs = objc_getClass("NSCharacterSet");
+    id set = MSGC(id)((id)cs, sel_registerName("URLFragmentAllowedCharacterSet"));
+    return MSGC(id, id)(str, sel_registerName("stringByAddingPercentEncodingWithAllowedCharacters:"), set);
+}
+// 对象类方法 / 实例方法共用：sel_plain 为旧系统已有的创建方法
+static id compat_url_make(id target, const char *plain, id str, signed char encode) {
+    SEL s = sel_registerName(plain);
+    if (!str) return MSGC(id, id)(target, s, str);
+    id r = MSGC(id, id)(target, s, str);
+    if (r || !encode) return r;
+    // 实例方法失败时 self 已被释放，需重新分配
+    int inst = !class_isMetaClass(object_getClass(target));
+    Class k = inst ? object_getClass(target) : 0;
+    id esc = compat_url_escaped(str, 1);
+    r = esc ? MSGC(id, id)(inst ? MSGC(id)((id)k, sel_registerName("alloc")) : target, s, esc) : 0;
+    if (r) return r;
+    esc = compat_url_escaped_all(str);
+    return esc ? MSGC(id, id)(inst ? MSGC(id)((id)k, sel_registerName("alloc")) : target, s, esc) : 0;
+}
+static id compat_url_with_string_enc(id self, SEL _cmd, id str, signed char enc) { return compat_url_make(self, "URLWithString:", str, enc); }
+static id compat_url_init_string_enc(id self, SEL _cmd, id str, signed char enc) { return compat_url_make(self, "initWithString:", str, enc); }
+static id compat_urlc_with_string_enc(id self, SEL _cmd, id str, signed char enc) { return compat_url_make(self, "componentsWithString:", str, enc); }
+
 static void compat_install_ios17_methods(void) {
     Class c;
 // 系统已有（含父类、私有实现）时不覆盖
 #define ADD(name, imp, types) do { SEL s_ = sel_registerName(name); \
         if (!class_respondsToSelector(c, s_)) class_addMethod(c, s_, (IMP)(imp), types); } while (0)
+    if ((c = objc_getClass("NSURL"))) {
+        ADD("initWithString:encodingInvalidCharacters:", compat_url_init_string_enc, "@@:@c");
+        c = object_getClass((id)c);
+        ADD("URLWithString:encodingInvalidCharacters:", compat_url_with_string_enc, "@@:@c");
+    }
+    if ((c = objc_getClass("NSURLComponents"))) {
+        ADD("initWithString:encodingInvalidCharacters:", compat_url_init_string_enc, "@@:@c");
+        c = object_getClass((id)c);
+        ADD("componentsWithString:encodingInvalidCharacters:", compat_urlc_with_string_enc, "@@:@c");
+    }
     if ((c = objc_getClass("UITraitCollection"))) {
         ADD("changedTraitsFromTraitCollection:", compat_tc_changed_traits, "@@:@");
         ADD("traitCollectionByReplacingObject:forTrait:", compat_tc_replacing, "@@:@@");

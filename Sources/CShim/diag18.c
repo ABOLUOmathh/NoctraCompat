@@ -313,14 +313,14 @@ __attribute__((constructor(200))) static void list_missing_selectors(void) {
     setvbuf(f, 0, _IOLBF, 0);
     const char *segments[] = {"__DATA", "__DATA_CONST", "__DATA_DIRTY"};
     // 主程序所在的 .app 目录
-    char app[600];
-    strlcpy(app, _dyld_get_image_name(0) ?: "", sizeof app);
-    char *cut = strstr(app, ".app/");
-    if (!cut) { fclose(f); return; }
-    cut[5] = 0;
+    char app[300];
+    const char *main_path = _dyld_get_image_name(0) ?: "", *end = strstr(main_path, ".app/"), *beg = end;
+    if (!end) { fclose(f); return; }
+    while (beg > main_path && beg[-1] != '/') beg--;
+    snprintf(app, sizeof app, "/%.*s", (int)(end + 5 - beg), beg);
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
-        if (!name || strncmp(name, app, strlen(app)) || strstr(name, "iOS16Compat")) continue;
+        if (!name || !strstr(name, app) || strstr(name, "iOS16Compat")) continue;
         for (int s = 0; s < 3; s++) {
             unsigned long size = 0;
             const char *const *refs = (const char *const *)getsectiondata((const struct mach_header_64 *)_dyld_get_image_header(i), segments[s], "__objc_selrefs", &size);
