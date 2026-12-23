@@ -198,12 +198,17 @@ internal struct CompatOnChange0Modifier<V: Equatable>: ViewModifier {
 }
 
 extension View {
+    @ViewBuilder
     public func _c_onChange2<V: Equatable>(
         of value: V,
         initial: Bool = false,
         _ action: @escaping (_ oldValue: V, _ newValue: V) -> Void
     ) -> some View {
-        self.modifier(CompatOnChange2Modifier(value: value, initial: initial, action: action))
+        if CompatSwitch.off("onchange") {
+            self
+        } else {
+            self.modifier(CompatOnChange2Modifier(value: value, initial: initial, action: action))
+        }
     }
 
     public func _c_onChange0<V: Equatable>(
@@ -816,5 +821,19 @@ extension Section {
             return sec
         }
         fatalError("[iOS16Compat] Section.create received non-View type on iOS 16")
+    }
+}
+
+/// 排查开关：App 的 Documents/compat_off_<名称>.flag 存在时关闭对应兼容实现（首次查询后缓存，重启 App 生效）
+enum CompatSwitch {
+    nonisolated(unsafe) private static var cache: [String: Bool] = [:]
+    private static let lock = NSLock()
+    static func off(_ name: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let v = cache[name] { return v }
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        let v = docs.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("compat_off_\(name).flag").path) } ?? false
+        cache[name] = v
+        return v
     }
 }

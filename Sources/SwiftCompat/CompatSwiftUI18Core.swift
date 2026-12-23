@@ -339,10 +339,15 @@ extension View {
     public func _c_presentationContentInteraction(_ behavior: CompatPresentationContentInteraction) -> some View { self }
     public func _c_presentationSizing<S: CompatPresentationSizing>(_ sizing: S) -> some View { self }
 
+    @ViewBuilder
     public func _c_popover<C: View>(
         isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor, @ViewBuilder content: @escaping () -> C
     ) -> some View {
-        self.popover(isPresented: isPresented, attachmentAnchor: attachmentAnchor, arrowEdge: .top, content: content)
+        if CompatSwitch.off("popover") {
+            self
+        } else {
+            self.popover(isPresented: isPresented, attachmentAnchor: attachmentAnchor, arrowEdge: .top, content: content)
+        }
     }
     public func _c_popover<Item: Identifiable, C: View>(
         item: Binding<Item?>, attachmentAnchor: PopoverAttachmentAnchor, @ViewBuilder content: @escaping (Item) -> C
@@ -388,8 +393,13 @@ extension CompatMatchedTransitionSourceConfiguration {
 }
 
 extension View {
+    @ViewBuilder
     public func _c_toolbarTitleDisplayMode(_ mode: CompatToolbarTitleDisplayMode) -> some View {
-        self.navigationBarTitleDisplayMode(mode.raw == 0 ? .automatic : (mode.raw == 1 ? .large : .inline))
+        if CompatSwitch.off("titlemode") {
+            self
+        } else {
+            self.navigationBarTitleDisplayMode(mode.raw == 0 ? .automatic : (mode.raw == 1 ? .large : .inline))
+        }
     }
     public func _c_toolbar(removing kind: CompatToolbarDefaultItemKind?) -> some View { self }
     public func _c_toolbarVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
@@ -803,6 +813,6 @@ private struct CompatListSectionSpacingEnvKey: EnvironmentKey {
 extension EnvironmentValues {
     public var _c_listSectionSpacing: ListSectionSpacing? {
         get { self[CompatListSectionSpacingEnvKey.self] }
-        set { self[CompatListSectionSpacingEnvKey.self] = newValue }
+        set { if !CompatSwitch.off("sectionspacing") { self[CompatListSectionSpacingEnvKey.self] = newValue } }
     }
 }
