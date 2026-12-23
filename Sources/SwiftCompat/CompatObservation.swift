@@ -96,7 +96,14 @@ private enum CompatChangeStorm {
         let fire = w.n == 60 && !reported.contains(keyPath)
         if fire { reported.insert(keyPath); if window.count > 2048 { window.removeAll() } }
         lock.unlock()
-        if fire { compatNote("obs-storm \(subject()) \(keyPath)") }
+        if fire {
+            compatNote("obs-storm \(subject()) \(keyPath)")
+            // 记录写入方调用栈（只含模块名与偏移），用于定位反复写入的界面代码
+            for line in Thread.callStackSymbols.prefix(28) {
+                let parts = line.split(separator: " ", omittingEmptySubsequences: true).dropFirst()
+                compatNote("obs-storm-stack " + parts.prefix(6).joined(separator: " "))
+            }
+        }
         return pass
     }
 }
