@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   build-ios16-compat:
+    # 托管编译机偶尔分配不到（2026-12-23 #110），重新推送即可
     runs-on: macos-15-intel
     steps:
       - name: Checkout repository
