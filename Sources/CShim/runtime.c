@@ -677,6 +677,49 @@ static id compat_web_store_for_identifier(id self, SEL _cmd, id identifier) {
     return MSGC(id)(self, sel_registerName("nonPersistentDataStore"));
 }
 
+static id compat_remove_web_store(id self, SEL _cmd, id identifier, void *completion) {
+    struct compat_block_literal *blk = (struct compat_block_literal *)completion;
+    if (blk && blk->invoke) ((void (*)(void *, id))blk->invoke)(blk, (id)0);
+    return (id)0;
+}
+
+// 滚动视图（iOS 17.4）
+static signed char compat_scroll_animating(id self, SEL _cmd) {
+    SEL s = sel_registerName("_isAnimatingScroll");
+    return class_respondsToSelector(object_getClass(self), s) ? MSGC(signed char)(self, s) : 0;
+}
+static void compat_scroll_stop(id self, SEL _cmd) {
+    compat_vector at = MSGC(compat_vector)(self, sel_registerName("contentOffset"));
+    MSGC(void, compat_vector, signed char)(self, sel_registerName("setContentOffset:animated:"), at, 0);
+}
+
+// 相机画面角度（iOS 17）换算为旧的方向：0 横屏右、90 竖屏、180 横屏左、270 倒置
+static signed char compat_angle_supported(id self, SEL _cmd, double angle) {
+    return (angle == 0 || angle == 90 || angle == 180 || angle == 270)
+        && MSGC(signed char)(self, sel_registerName("isVideoOrientationSupported"));
+}
+static double compat_angle_get(id self, SEL _cmd) {
+    switch (MSGC(long)(self, sel_registerName("videoOrientation"))) {
+        case 1: return 90;
+        case 2: return 270;
+        case 4: return 180;
+        default: return 0;
+    }
+}
+static void compat_angle_set(id self, SEL _cmd, double angle) {
+    if (!compat_angle_supported(self, _cmd, angle)) return;
+    long o = angle == 90 ? 1 : angle == 270 ? 2 : angle == 180 ? 4 : 3;
+    MSGC(void, long)(self, sel_registerName("setVideoOrientation:"), o);
+}
+
+// 日历、提醒事项授权（iOS 17 拆分为多种，旧系统只有一种）
+static void compat_request_events(id self, SEL _cmd, id completion) {
+    MSGC(void, unsigned long, id)(self, sel_registerName("requestAccessToEntityType:completion:"), 0, completion);
+}
+static void compat_request_reminders(id self, SEL _cmd, id completion) {
+    MSGC(void, unsigned long, id)(self, sel_registerName("requestAccessToEntityType:completion:"), 1, completion);
+}
+
 static void compat_install_ios17_methods(void) {
     Class c;
 #define ADD(name, imp, types) class_addMethod(c, sel_registerName(name), (IMP)(imp), types)
@@ -712,6 +755,34 @@ static void compat_install_ios17_methods(void) {
     if ((c = objc_getClass("WKWebsiteDataStore"))) {
         c = object_getClass((id)c);
         ADD("dataStoreForIdentifier:", compat_web_store_for_identifier, "@@:@");
+        ADD("removeDataStoreForIdentifier:completionHandler:", compat_remove_web_store, "v@:@@?");
+    }
+    if ((c = objc_getClass("UIScrollView"))) {
+        ADD("isScrollAnimating", compat_scroll_animating, "c@:");
+        ADD("stopScrollingAndZooming", compat_scroll_stop, "v@:");
+        ADD("transfersHorizontalScrollingToParent", compat_ret_yes, "c@:");
+        ADD("setTransfersHorizontalScrollingToParent:", compat_noop_bool, "v@:c");
+        ADD("transfersVerticalScrollingToParent", compat_ret_yes, "c@:");
+        ADD("setTransfersVerticalScrollingToParent:", compat_noop_bool, "v@:c");
+    }
+    if ((c = objc_getClass("AVCaptureConnection"))) {
+        ADD("isVideoRotationAngleSupported:", compat_angle_supported, "c@:d");
+        ADD("videoRotationAngle", compat_angle_get, "d@:");
+        ADD("setVideoRotationAngle:", compat_angle_set, "v@:d");
+    }
+    if ((c = objc_getClass("AVCapturePhotoOutput"))) {
+        ADD("isResponsiveCaptureSupported", compat_ret_no, "c@:");
+        ADD("isResponsiveCaptureEnabled", compat_ret_no, "c@:");
+        ADD("setResponsiveCaptureEnabled:", compat_noop_bool, "v@:c");
+    }
+    if ((c = objc_getClass("EKEventStore"))) {
+        ADD("requestFullAccessToEventsWithCompletion:", compat_request_events, "v@:@?");
+        ADD("requestWriteOnlyAccessToEventsWithCompletion:", compat_request_events, "v@:@?");
+        ADD("requestFullAccessToRemindersWithCompletion:", compat_request_reminders, "v@:@?");
+    }
+    if ((c = objc_getClass("NSObject"))) {
+        ADD("setAccessibilityFrameBlock:", compat_noop_1, "v@:@?");
+        ADD("setAccessibilityHeaderElementsBlock:", compat_noop_1, "v@:@?");
     }
 #undef ADD
 }

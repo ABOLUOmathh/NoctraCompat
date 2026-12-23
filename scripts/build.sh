@@ -124,6 +124,9 @@ for fw in ["SwiftUI", "SwiftUICore", "UIKit", "Symbols", "CloudKit", "TipKit", "
                     print(f"[SDK-AUDIT {fw}] {block[:240]}")
 PYFROZEN
 
+# 供电脑端核对：SDK 中 iOS 17/18 新增的 ObjC 方法名
+python3 "$ROOT/scripts/sdk_new_methods.py" "$SDK" >> "$BUILD/alias_report.txt" || true
+
 python3 - "$ROOT/required_symbols.txt" "$BUILD/libiOS16Compat.dylib" << 'PY'
 import subprocess, sys
 req = [l.strip() for l in open(sys.argv[1]) if l.strip()]

@@ -194,3 +194,52 @@ public enum CompatAnnouncementPriorityAttribute: AttributedStringKey {
     public typealias Value = AnnouncementPriority
     public static let name = "UIAccessibilitySpeechAttributeAnnouncementPriority"
 }
+
+// MARK: 相机水平角度（iOS 17）。按设备方向给出角度，方向改变时通知观察者
+
+@objc(AVCaptureDeviceRotationCoordinator) public final class CompatRotationCoordinator: NSObject {
+    @objc public private(set) weak var device: AVCaptureDevice?
+    @objc public private(set) weak var previewLayer: CALayer?
+    @objc public private(set) dynamic var videoRotationAngleForHorizonLevelPreview: CGFloat = 90
+    @objc public private(set) dynamic var videoRotationAngleForHorizonLevelCapture: CGFloat = 90
+    private var token: NSObjectProtocol?
+
+    @objc(initWithDevice:previewLayer:) public init(device: AVCaptureDevice, layer: CALayer?) {
+        self.device = device
+        previewLayer = layer
+        super.init()
+        DispatchQueue.main.async { [weak self] in
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            self?.refresh()
+        }
+        token = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.refresh() }
+    }
+
+    deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+
+    private func refresh() {
+        let front = device?.position == .front
+        let angle: CGFloat
+        switch UIDevice.current.orientation {
+        case .portrait: angle = 90
+        case .portraitUpsideDown: angle = 270
+        case .landscapeLeft: angle = front ? 180 : 0
+        case .landscapeRight: angle = front ? 0 : 180
+        default: return
+        }
+        if videoRotationAngleForHorizonLevelCapture != angle { videoRotationAngleForHorizonLevelCapture = angle }
+        // 预览跟随界面方向
+        let interface = (previewLayer?.delegate as? UIView)?.window?.windowScene?.interfaceOrientation
+            ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.interfaceOrientation }.first
+        let preview: CGFloat
+        switch interface {
+        case .landscapeRight?: preview = front ? 180 : 0
+        case .landscapeLeft?: preview = front ? 0 : 180
+        case .portraitUpsideDown?: preview = 270
+        default: preview = 90
+        }
+        if videoRotationAngleForHorizonLevelPreview != preview { videoRotationAngleForHorizonLevelPreview = preview }
+    }
+}
