@@ -784,3 +784,12 @@ public struct CompatListSectionSpacingTraitKey: _ViewTraitKey {
 public struct CompatIsSelectionEnabledTraitKey: _ViewTraitKey {
     public static var defaultValue: Bool { true }
 }
+
+// iOS 16 的 SwiftUI 已有 ListSectionSpacing 及 .default / .compact，唯独缺 .custom(_:)。
+// iOS 16 的列表不读取该设置，返回 .default 即可（间距按系统默认）。
+@available(iOS 17.0, *)
+extension ListSectionSpacing {
+    public static func _c_custom(_ spacing: CGFloat) -> ListSectionSpacing {
+        .default
+    }
+}
