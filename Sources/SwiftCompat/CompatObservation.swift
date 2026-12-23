@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 // ============================================================================
 // libswiftObservation.dylib 兼容实现（iOS 17+ -> iOS 16.0+）
@@ -46,6 +47,41 @@ private enum CompatObservationTrace {
     }
 }
 private enum root {
+    typealias ValueState = @convention(c) (UInt32) -> UInt8
+    typealias Valid = @convention(c) (UnsafeRawPointer?) -> Bool
+    static func probe(_ weak: UInt64, _ api: CompatGraphAPI, _ when: String) {
+        let ag = dlopen("/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph", RTLD_LAZY)
+        let attribute = api.getWeak(weak)
+        guard attribute != CompatGraphAPI.none, let input = api.input else {
+            CompatObservationTrace.sequence(root.self, "probe \(when) gone"); return
+        }
+        var text = "probe \(when) #\(attribute)"
+        if let f = dlsym(ag, "AGGraphGetValueState") {
+            let state = unsafeBitCast(f, to: ValueState.self)
+            text += " state=\(state(attribute))"
+            if let slot = input.inputSlot(of: attribute) { text += " input#\(slot.pointee)=\(state(slot.pointee))" }
+        }
+        if let f = dlsym(ag, "AGSubgraphIsValid") {
+            text += " subgraphValid=\(unsafeBitCast(f, to: Valid.self)(input.getSubgraph(attribute)))"
+        }
+        CompatObservationTrace.sequence(root.self, text)
+    }
+    static func follow(_ weak: UInt64, _ api: CompatGraphAPI) {
+        guard CompatObservationTrace.enabled else { return }
+        probe(weak, api, "now")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { probe(weak, api, "1s") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            for scene in UIApplication.shared.connectedScenes {
+                for window in (scene as? UIWindowScene)?.windows ?? [] {
+                    guard let view = window.rootViewController?.view else { continue }
+                    CompatObservationTrace.sequence(root.self, "layout hidden=\(window.isHidden) scene=\(scene.activationState.rawValue) needs=\(view.layer.needsLayout())")
+                    view.setNeedsLayout()
+                    view.layoutIfNeeded()
+                }
+            }
+            probe(weak, api, "after-layout")
+        }
+    }
 }
 
 /// 内部可观察变更广播通知名（供需要时驱动 UI 刷新）
@@ -287,6 +323,7 @@ private final class CompatObservationStorage: @unchecked Sendable {
                 guard attribute != CompatGraphAPI.none else { continue }
                 CompatInputSwitch.markInputChanged(attribute, weak: weak, api: api)
                 api.invalidate(attribute)
+                if CompatObservationTrace.enabled, api.input?.kind(of: attribute).contains("RootView>") == true { root.follow(weak, api) }
             }
         }
         return pending.count
