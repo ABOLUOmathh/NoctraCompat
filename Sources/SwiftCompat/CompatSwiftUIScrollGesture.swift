@@ -131,13 +131,20 @@ public struct CompatScrollTargetBehaviorContext {
     public var axes: Axis.Set = .vertical
 }
 
+/// iOS 18 SDK 新增的 _updateEnvironment 要求所带的上下文（iOS 16 上不会被系统调用，只需类型存在）
+public struct Compat_ScrollTargetBehaviorEnvironmentContext {
+    public init() {}
+}
+
 public protocol CompatScrollTargetBehavior {
     func updateTarget(_ target: inout CompatScrollTarget, context: CompatScrollTargetBehaviorContext)
     static func _makeInputs(_ value: _GraphValue<Self>, inputs: inout _ViewInputs)
+    func _updateEnvironment(_ environment: inout EnvironmentValues, context: Compat_ScrollTargetBehaviorEnvironmentContext)
 }
 
 extension CompatScrollTargetBehavior {
     public static func _makeInputs(_ value: _GraphValue<Self>, inputs: inout _ViewInputs) {}
+    public func _updateEnvironment(_ environment: inout EnvironmentValues, context: Compat_ScrollTargetBehaviorEnvironmentContext) {}
 }
 
 public struct CompatViewAlignedScrollTargetBehavior: CompatScrollTargetBehavior {
