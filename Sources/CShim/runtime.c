@@ -1285,8 +1285,13 @@ static void compat_install_selector_safety_net(void) {
 // ----------------------------------------------------------------------------
 static IMP g_orig_set_override_traits;
 static volatile int g_trait_throttle_logged;
-typedef struct { void *child; double windowStart; int count; double lastPass; } compat_trait_slot;
+// 每个子控制器一个槽位；被节流的最后一次特征会在 0.5 秒后补发，保证子控制器最终拿到最新环境
+typedef struct {
+    void *child; double windowStart; int count; double lastPass;
+    int scheduled; id pendingParent; id pendingChild; id pendingTraits;
+} compat_trait_slot;
 static compat_trait_slot g_trait_slots[32];
+static SEL g_sel_set_override_traits;
 
 static double compat_now_seconds(void) { return CFAbsoluteTimeGetCurrent(); }
 
@@ -1300,23 +1305,61 @@ static const char *compat_trait_body(id tc, char *buf, size_t len) {
     return buf;
 }
 
+static void compat_trait_slot_clear_pending(compat_trait_slot *slot) {
+    if (slot->pendingTraits) CFRelease((CFTypeRef)slot->pendingTraits);
+    if (slot->pendingParent) CFRelease((CFTypeRef)slot->pendingParent);
+    if (slot->pendingChild) CFRelease((CFTypeRef)slot->pendingChild);
+    slot->pendingTraits = slot->pendingParent = slot->pendingChild = nil;
+}
+
+static void compat_trait_flush(void *ctx) {
+    compat_trait_slot *slot = (compat_trait_slot *)ctx;
+    slot->scheduled = 0;
+    id parent = slot->pendingParent, child = slot->pendingChild, traits = slot->pendingTraits;
+    if (!parent || !child || !traits) { compat_trait_slot_clear_pending(slot); return; }
+    // 只在子控制器仍属于同一父控制器时补发
+    id currentParent = ((id (*)(id, SEL))objc_msgSend)(child, sel_registerName("parentViewController"));
+    if (currentParent == parent) {
+        slot->lastPass = compat_now_seconds();
+        ((void (*)(id, SEL, id, id))g_orig_set_override_traits)(parent, g_sel_set_override_traits, traits, child);
+    }
+    compat_trait_slot_clear_pending(slot);
+}
+
 static void compat_set_override_traits(id self, SEL _cmd, id traits, id child) {
     id old = child ? ((id (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("overrideTraitCollectionForChildViewController:"), child) : nil;
+    compat_trait_slot *slot = NULL;
+    if (child) for (int i = 0; i < 32; i++) if (g_trait_slots[i].child == (void *)child) { slot = &g_trait_slots[i]; break; }
     if (traits && old && !((BOOL (*)(id, SEL, id))objc_msgSend)(traits, sel_registerName("isEqual:"), old)) {
         char a[1024], b[1024];
         const char *na = compat_trait_body(traits, a, sizeof a), *nb = compat_trait_body(old, b, sizeof b);
         if (na && nb && strcmp(na, nb) == 0) {
             double now = compat_now_seconds();
-            compat_trait_slot *slot = NULL, *oldest = &g_trait_slots[0];
-            for (int i = 0; i < 32; i++) {
-                if (g_trait_slots[i].child == (void *)child) { slot = &g_trait_slots[i]; break; }
-                if (g_trait_slots[i].windowStart < oldest->windowStart) oldest = &g_trait_slots[i];
+            if (!slot) {
+                // 找空闲槽位；有待补发的槽位不复用，全部占用时不节流
+                compat_trait_slot *oldest = NULL;
+                for (int i = 0; i < 32; i++) {
+                    if (g_trait_slots[i].scheduled) continue;
+                    if (!oldest || g_trait_slots[i].windowStart < oldest->windowStart) oldest = &g_trait_slots[i];
+                }
+                if (oldest) { slot = oldest; compat_trait_slot_clear_pending(slot); memset(slot, 0, sizeof *slot); slot->child = (void *)child; slot->windowStart = now; }
             }
-            if (!slot) { slot = oldest; memset(slot, 0, sizeof *slot); slot->child = (void *)child; slot->windowStart = now; }
-            if (now - slot->windowStart > 1.0) { slot->windowStart = now; slot->count = 0; }
-            slot->count++;
-            if (slot->count > 10) {
-                if (now - slot->lastPass < 0.5) {
+            if (slot) {
+                if (now - slot->windowStart > 1.0) { slot->windowStart = now; slot->count = 0; }
+                slot->count++;
+                if (slot->count > 10 && now - slot->lastPass < 0.5) {
+                    // 记下最新一次，稍后补发
+                    CFRetain((CFTypeRef)traits);
+                    if (slot->pendingTraits) CFRelease((CFTypeRef)slot->pendingTraits);
+                    slot->pendingTraits = traits;
+                    if (slot->pendingParent != self) { CFRetain((CFTypeRef)self); if (slot->pendingParent) CFRelease((CFTypeRef)slot->pendingParent); slot->pendingParent = self; }
+                    if (!slot->pendingChild) { CFRetain((CFTypeRef)child); slot->pendingChild = child; }
+                    if (!slot->scheduled) {
+                        slot->scheduled = 1;
+                        double wait = 0.5 - (now - slot->lastPass);
+                        if (wait < 0.05) wait = 0.05;
+                        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), slot, compat_trait_flush);
+                    }
                     if (g_trait_throttle_logged < 20) {
                         g_trait_throttle_logged++;
                         char line[300];
@@ -1326,10 +1369,12 @@ static void compat_set_override_traits(id self, SEL _cmd, id traits, id child) {
                     }
                     return;
                 }
+                slot->lastPass = now;
             }
-            slot->lastPass = now;
         }
     }
+    // 放行的调用已带最新值，丢弃待补发的旧值
+    if (slot && slot->pendingTraits) compat_trait_slot_clear_pending(slot);
     ((void (*)(id, SEL, id, id))g_orig_set_override_traits)(self, _cmd, traits, child);
 }
 
@@ -1337,5 +1382,6 @@ __attribute__((constructor))
 static void compat_install_override_trait_throttle(void) {
     Class vc = objc_getClass("UIViewController");
     Method m = vc ? class_getInstanceMethod(vc, sel_registerName("setOverrideTraitCollection:forChildViewController:")) : NULL;
+    g_sel_set_override_traits = sel_registerName("setOverrideTraitCollection:forChildViewController:");
     if (m) g_orig_set_override_traits = method_setImplementation(m, (IMP)compat_set_override_traits);
 }
