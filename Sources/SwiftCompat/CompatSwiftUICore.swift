@@ -300,10 +300,8 @@ extension View {
         item: Binding<D?>,
         @ViewBuilder destination: @escaping (D) -> C
     ) -> some View {
-        let isPresented = Binding<Bool>(
-            get: { item.wrappedValue != nil },
-            set: { if !$0 { item.wrappedValue = nil } }
-        )
+        // 从原绑定按键路径投影，保持绑定位置稳定（每次新建 Binding(get:set:) 会让 SwiftUI 认为输入每次都变）
+        let isPresented = item[dynamicMember: \Optional<D>._compatIsSome]
         return self.navigationDestination(isPresented: isPresented) {
             if let value = item.wrappedValue {
                 destination(value)
@@ -704,6 +702,13 @@ public struct CompatLazyState<Value>: DynamicProperty {
     }
 
     public var projectedValue: Binding<Value> {
+        if _location != nil && MemoryLayout<Self>.size == MemoryLayout<State<Storage>>.size && !CompatSwitch.off("stablelazy") {
+            let st = unsafeBitCast(self, to: State<Storage>.self)
+            let storageBinding = st.projectedValue
+            // 先把延迟初始值固定下来，再按键路径投影：绑定位置稳定，SwiftUI 不会每次都认为绑定变了
+            if case .thunk(let fn) = storageBinding.wrappedValue { storageBinding.wrappedValue = .value(fn()) }
+            return storageBinding[dynamicMember: \Storage._compatValue]
+        }
         if _location != nil && MemoryLayout<Self>.size == MemoryLayout<State<Storage>>.size {
             let st = unsafeBitCast(self, to: State<Storage>.self)
             let storageBinding = st.projectedValue
@@ -725,6 +730,27 @@ public struct CompatLazyState<Value>: DynamicProperty {
         }
         let fallback = _extractValue(from: _value)
         return Binding<Value>(get: { fallback }, set: { _ in })
+    }
+}
+
+extension CompatLazyState.Storage {
+    /// 供绑定按键路径投影使用
+    public var _compatValue: Value {
+        get {
+            switch self {
+            case .value(let v): return v
+            case .thunk(let fn): return fn()
+            }
+        }
+        set { self = .value(newValue) }
+    }
+}
+
+extension Optional {
+    /// navigationDestination(item:) 兼容用：有值即“显示中”，置 false 时清空
+    public var _compatIsSome: Bool {
+        get { self != nil }
+        set { if !newValue { self = nil } }
     }
 }
 
