@@ -79,11 +79,24 @@ private enum CompatChangeStorm {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var window: [AnyKeyPath: (start: TimeInterval, n: Int, lastPass: TimeInterval)] = [:]
     nonisolated(unsafe) private static var reported = Set<AnyKeyPath>()
+    nonisolated(unsafe) private static var tally: [AnyKeyPath: Int] = [:]
+    nonisolated(unsafe) private static var tallyStart: TimeInterval = 0
 
     /// 返回 true 表示这次通知应当放行；风暴期间每 250 毫秒最多放行一次
     static func count(_ keyPath: AnyKeyPath, _ subject: @autoclosure () -> String) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
+        // 诊断：每 3 秒汇总一次各属性的变更次数（总数较多时才记录）
+        tally[keyPath, default: 0] += 1
+        if now - tallyStart > 3 {
+            let total = tally.values.reduce(0, +)
+            if total > 90 {
+                let top = tally.sorted { $0.value > $1.value }.prefix(8).map { "\($0.value) \(String(describing: $0.key).replacingOccurrences(of: "Swift.ReferenceWritableKeyPath", with: "KP"))" }
+                compatNote("obs-rate \(total)/3s " + top.joined(separator: " | "))
+            }
+            tally.removeAll(keepingCapacity: true)
+            tallyStart = now
+        }
         var w = window[keyPath] ?? (now, 0, 0)
         if now - w.start > 1 { w = (now, 0, w.lastPass) }
         w.n += 1
