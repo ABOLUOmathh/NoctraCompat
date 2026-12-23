@@ -237,11 +237,45 @@ extension CompatBindable where Value: AnyObject {
     public subscript<Subject>(
         dynamicMember keyPath: ReferenceWritableKeyPath<Value, Subject>
     ) -> Binding<Subject> {
-        let obj = wrappedValue
-        return Binding<Subject>(
-            get: { obj[keyPath: keyPath] },
-            set: { obj[keyPath: keyPath] = $0 }
+        if CompatSwitch.off("stablebinding") {
+            let obj = wrappedValue
+            return Binding<Subject>(get: { obj[keyPath: keyPath] }, set: { obj[keyPath: keyPath] = $0 })
+        }
+        // 同一“对象 + 键路径”复用同一个底层绑定位置，再用恒等键路径投影取当前值：
+        // SwiftUI 按位置判断绑定是否变化，每次新建 Binding(get:set:) 会让 NavigationStack(path:) 等每次都认为输入变了而反复更新
+        return CompatBindingCache.base(wrappedValue, keyPath)[dynamicMember: \Subject.self]
+    }
+}
+
+/// @Bindable 绑定位置缓存：弱引用对象，对象释放后条目失效并在下次清理
+private enum CompatBindingCache {
+    private struct Key: Hashable { let object: ObjectIdentifier; let keyPath: AnyKeyPath }
+    private final class Entry { weak var object: AnyObject?; let binding: Any; init(_ o: AnyObject, _ b: Any) { object = o; binding = b } }
+    private final class Last<T> { var value: T; init(_ v: T) { value = v } }
+    nonisolated(unsafe) private static var entries: [Key: Entry] = [:]
+    private static let lock = NSLock()
+
+    static func base<Root: AnyObject, Subject>(_ object: Root, _ keyPath: ReferenceWritableKeyPath<Root, Subject>) -> Binding<Subject> {
+        let key = Key(object: ObjectIdentifier(object), keyPath: keyPath)
+        lock.lock()
+        if let e = entries[key], e.object === object, let b = e.binding as? Binding<Subject> { lock.unlock(); return b }
+        lock.unlock()
+        // 闭包弱引用对象，避免缓存让对象无法释放；对象已释放时读到最后一次的值
+        let last = Last(object[keyPath: keyPath])
+        let binding = Binding<Subject>(
+            get: { [weak object] in
+                guard let object else { return last.value }
+                let v = object[keyPath: keyPath]
+                last.value = v
+                return v
+            },
+            set: { [weak object] v in object?[keyPath: keyPath] = v }
         )
+        lock.lock()
+        if entries.count > 512 { entries = entries.filter { $0.value.object != nil } }
+        entries[key] = Entry(object, binding)
+        lock.unlock()
+        return binding
     }
 }
 
