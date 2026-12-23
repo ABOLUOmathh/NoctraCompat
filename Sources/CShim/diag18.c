@@ -289,8 +289,52 @@ __attribute__((constructor(101))) static void install_exception_log(void) {
     prev_exc_handler = (void (*)(id))objc_setUncaughtExceptionHandler((objc_uncaught_exception_handler)log_uncaught);
 }
 
+// 仅测试版：记录读取系统版本的调用位置（用于定位应用内的系统版本门槛）
+static void note_caller(const char *what) {
+    static int count;
+    if (count++ >= 60) return;
+    void *f[10];
+    int n = backtrace(f, 10);
+    char line[300];
+    int w = snprintf(line, sizeof line, "osver %s:", what);
+    for (int i = 2; i < n && w < (int)sizeof line - 24; i++) {
+        Dl_info d;
+        if (!dladdr(f[i], &d) || !d.dli_fname) continue;
+        const char *b = strrchr(d.dli_fname, '/');
+        w += snprintf(line + w, sizeof line - (size_t)w, " %.7s+%lx", b ? b + 1 : "?", (unsigned long)((char *)f[i] - (char *)d.dli_fbase));
+    }
+    ios16compat_note(line);
+}
+typedef struct { long major, minor, patch; } os_ver;
+static id (*orig_sys_version)(id, SEL);
+static os_ver (*orig_os_version)(id, SEL);
+static signed char (*orig_os_at_least)(id, SEL, os_ver);
+static id (*orig_os_version_string)(id, SEL);
+static id trace_sys_version(id self, SEL c) { note_caller("UIDevice.systemVersion"); return orig_sys_version(self, c); }
+static os_ver trace_os_version(id self, SEL c) { note_caller("operatingSystemVersion"); return orig_os_version(self, c); }
+static signed char trace_os_at_least(id self, SEL c, os_ver v) {
+    char t[80];
+    snprintf(t, sizeof t, "isOperatingSystemAtLeastVersion(%ld.%ld.%ld)", v.major, v.minor, v.patch);
+    note_caller(t);
+    return orig_os_at_least(self, c, v);
+}
+static id trace_os_version_string(id self, SEL c) { note_caller("operatingSystemVersionString"); return orig_os_version_string(self, c); }
+static void trace_version_reads(void) {
+    Method m;
+    if ((m = class_getInstanceMethod(objc_getClass("UIDevice"), sel_registerName("systemVersion"))))
+        orig_sys_version = (void *)method_setImplementation(m, (IMP)trace_sys_version);
+    Class pi = objc_getClass("NSProcessInfo");
+    if ((m = class_getInstanceMethod(pi, sel_registerName("operatingSystemVersion"))))
+        orig_os_version = (void *)method_setImplementation(m, (IMP)trace_os_version);
+    if ((m = class_getInstanceMethod(pi, sel_registerName("isOperatingSystemAtLeastVersion:"))))
+        orig_os_at_least = (void *)method_setImplementation(m, (IMP)trace_os_at_least);
+    if ((m = class_getInstanceMethod(pi, sel_registerName("operatingSystemVersionString"))))
+        orig_os_version_string = (void *)method_setImplementation(m, (IMP)trace_os_version_string);
+}
+
 __attribute__((constructor)) static void install_test_only(void) {
     if (!is_test_build()) return;
+    trace_version_reads();
     SEL sel = sel_registerName("containerURLForSecurityApplicationGroupIdentifier:");
     Class fm = objc_getClass("NSFileManager");
     Method m = class_getInstanceMethod(fm, sel);
