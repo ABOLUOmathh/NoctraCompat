@@ -284,21 +284,53 @@ private enum CompatGraphHosts {
             known.setNeedsLayout()
             return
         }
-        guard malloc_size(host) > 0 else { return }
-        let object = Unmanaged<AnyObject>.fromOpaque(host).takeUnretainedValue()
-        var mirror: Mirror? = Mirror(reflecting: object)
-        while let m = mirror {
-            for child in m.children where child.label?.lowercased().contains("delegate") == true {
-                guard let view = child.value as? UIView else { continue }
-                CompatObservationTrace.log("host \(type(of: object)) \(child.label ?? "") \(String(describing: type(of: view)).prefix(60))")
-                views = views.filter { $0.value.view != nil }
-                views[host] = WeakView(view: view)
-                view.setNeedsLayout()
-                return
-            }
-            mirror = m.superclassMirror
+        // 找不到的图（宿主视图尚未进入窗口，或属于应用主体）短时间内不重复查找；视图进入窗口时自然会布局
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = missed[host], now - last < 0.5 { return }
+        guard let view = findView(holding: host) else {
+            if missed.count > 256 { missed.removeAll() }
+            missed[host] = now
+            return
         }
-        CompatObservationTrace.log("host \(type(of: object)) has no view: \(Mirror(reflecting: object).children.compactMap(\.label))")
+        CompatObservationTrace.log("host found \(String(describing: type(of: view)).prefix(60))")
+        missed[host] = nil
+        views = views.filter { $0.value.view != nil }
+        views[host] = WeakView(view: view)
+        view.setNeedsLayout()
+    }
+
+    private static var missed: [UnsafeRawPointer: TimeInterval] = [:]
+
+    /// 在各窗口的 SwiftUI 宿主视图中，找出对象内部持有指定界面图指针的那一个
+    private static func findView(holding host: UnsafeRawPointer) -> UIView? {
+        var queue: [UIView] = UIApplication.shared.connectedScenes.flatMap { ($0 as? UIWindowScene)?.windows ?? [] }
+        var next = 0
+        while next < queue.count {
+            let view = queue[next]
+            next += 1
+            if isHostingView(type(of: view)) {
+                let base = UnsafeRawPointer(Unmanaged.passUnretained(view).toOpaque())
+                let words = min(malloc_size(base), 4096) / 8
+                for i in 1..<max(words, 1) where base.load(fromByteOffset: i * 8, as: UInt.self) == UInt(bitPattern: host) {
+                    return view
+                }
+            }
+            queue.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    private static var hostingClasses: [ObjectIdentifier: Bool] = [:]
+    private static func isHostingView(_ type: UIView.Type) -> Bool {
+        if let known = hostingClasses[ObjectIdentifier(type)] { return known }
+        var current: AnyClass? = type
+        var result = false
+        while let c = current, !result {
+            result = String(cString: class_getName(c)).contains("_UIHostingView")
+            current = class_getSuperclass(c)
+        }
+        hostingClasses[ObjectIdentifier(type)] = result
+        return result
     }
 }
 
