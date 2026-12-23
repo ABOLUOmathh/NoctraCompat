@@ -64,6 +64,20 @@ private final class CompatOnChange2Box<V> {
     var initial: Bool
     var action: (V, V) -> Void
     var didFireInitial: Bool = false
+    // 防振荡：1 秒内动作触发超过 40 次视为“动作→布局→值变化→动作”的反馈循环，此后每 250 毫秒最多执行一次
+    var fireWindowStart: TimeInterval = 0
+    var fireCount = 0
+    var lastFire: TimeInterval = 0
+
+    func shouldFire() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - fireWindowStart > 1 { fireWindowStart = now; fireCount = 0 }
+        fireCount += 1
+        CompatOnChangeRate.fired(V.self)
+        if fireCount > 40 && now - lastFire < 0.25 { return false }
+        lastFire = now
+        return true
+    }
 
     init(value: V, initial: Bool, action: @escaping (V, V) -> Void) {
         self.previous = value
@@ -88,6 +102,7 @@ internal struct CompatOnChange2Modifier<V: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         let currentBox = box
+        CompatOnChangeRate.evaluated(V.self, value)
         currentBox.latestValue = value
         currentBox.initial = initial
         currentBox.action = action
@@ -104,9 +119,38 @@ internal struct CompatOnChange2Modifier<V: Equatable>: ViewModifier {
             .onChange(of: value) { newValue in
                 let old = currentBox.previous
                 currentBox.previous = newValue
+                guard currentBox.shouldFire() else { return }
                 let fn = currentBox.action
                 fn(old, newValue)
             }
+    }
+}
+
+/// 诊断：按值类型统计 onChange 修饰器每秒的重算与触发次数，超过 300 次/秒时记录一次
+@_silgen_name("ios16compat_note") private func compatOnChangeNote(_ text: UnsafePointer<CChar>)
+private enum CompatOnChangeRate {
+    private static var start: TimeInterval = 0
+    private static var evals: [ObjectIdentifier: (name: String, n: Int, fires: Int, sample: String)] = [:]
+    private static var reported = Set<ObjectIdentifier>()
+
+    static func evaluated<V>(_ type: V.Type, _ value: V) {
+        guard Thread.isMainThread else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - start > 1 { start = now; evals.removeAll(keepingCapacity: true) }
+        let id = ObjectIdentifier(type)
+        var e = evals[id] ?? ("\(type)", 0, 0, "")
+        e.n += 1
+        if e.n % 50 == 0 { e.sample = String(String(describing: value).prefix(120)) }
+        evals[id] = e
+        if e.n == 300 && !reported.contains(id) {
+            reported.insert(id)
+            compatOnChangeNote("onchange-storm \(e.name) 重算\(e.n)/s 触发\(e.fires) 值=\(e.sample)")
+        }
+    }
+    static func fired<V>(_ type: V.Type) {
+        guard Thread.isMainThread else { return }
+        let id = ObjectIdentifier(type)
+        if var e = evals[id] { e.fires += 1; evals[id] = e }
     }
 }
 
