@@ -151,30 +151,10 @@ _$s10Foundation3URLV6string25encodingInvalidCharactersACSgSSh_SbtcfC:
     b _$s10Foundation3URLV6stringACSgSSh_tcfC
 
 // ============================================================================
-// 5. SwiftUI 协议新增 Resilient 方法描述符 (Tq) 占位
+// 5. SwiftUI 既有协议的新增要求：默认实现
+//    要求描述符 (Tq) 不在这里提供：iOS 16 上必须保持为空，系统才会跳过该项；
+//    给出占位地址会被判为越界而中止（build.sh 用 -weak_framework 让缺失的描述符绑定为空）
 // ============================================================================
-.section __TEXT,__const
-.p2align 2
-.globl _$s7SwiftUI19UIViewRepresentableP14_layoutOptionsyAA013_PlatformViewd6LayoutF0V0C4TypeQzFZTq
-_$s7SwiftUI19UIViewRepresentableP14_layoutOptionsyAA013_PlatformViewd6LayoutF0V0C4TypeQzFZTq:
-    .long 0x00000010
-    .long 0
-
-.globl _$s7SwiftUI29UIViewControllerRepresentableP14_layoutOptionsyAA013_PlatformViewe6LayoutG0V0cD4TypeQzFZTq
-_$s7SwiftUI29UIViewControllerRepresentableP14_layoutOptionsyAA013_PlatformViewe6LayoutG0V0cD4TypeQzFZTq:
-    .long 0x00000010
-    .long 0
-
-.globl _$s7SwiftUI5ShapeP23layoutDirectionBehaviorAA06LayouteF0OvgTq
-_$s7SwiftUI5ShapeP23layoutDirectionBehaviorAA06LayouteF0OvgTq:
-    .long 0x00000032
-    .long 0
-
-.globl _$s7SwiftUI6LayoutP05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueVyxG_AA01_E6InputsVAA01_e4ListI0VAA01_J0V_ANtXEtFZTq
-_$s7SwiftUI6LayoutP05_makeC4View4root6inputs4bodyAA01_E7OutputsVAA11_GraphValueVyxG_AA01_E6InputsVAA01_e4ListI0VAA01_J0V_ANtXEtFZTq:
-    .long 0x00000010
-    .long 0
-
 .section __TEXT,__text,regular,pure_instructions
 .p2align 2
 .globl _$s7SwiftUI19UIViewRepresentablePAAE14_layoutOptionsyAA013_PlatformViewd6LayoutF0V0C4TypeQzFZ

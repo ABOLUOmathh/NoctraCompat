@@ -70,17 +70,6 @@ private enum root {
         guard CompatObservationTrace.enabled else { return }
         probe(weak, api, "now")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { probe(weak, api, "1s") }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            for scene in UIApplication.shared.connectedScenes {
-                for window in (scene as? UIWindowScene)?.windows ?? [] {
-                    guard let view = window.rootViewController?.view else { continue }
-                    CompatObservationTrace.sequence(root.self, "layout hidden=\(window.isHidden) scene=\(scene.activationState.rawValue) needs=\(view.layer.needsLayout())")
-                    view.setNeedsLayout()
-                    view.layoutIfNeeded()
-                }
-            }
-            probe(weak, api, "after-layout")
-        }
     }
 }
 
@@ -274,6 +263,45 @@ private enum CompatInputSwitch {
     }
 }
 
+/// 节点标脏后系统不一定会安排宿主视图刷新，这里由节点找到所属界面图的宿主视图并请求布局。只在主线程使用。
+private enum CompatGraphHosts {
+    typealias GetGraph = @convention(c) (UInt32) -> UnsafeRawPointer?
+    typealias GetContext = @convention(c) (UnsafeRawPointer?) -> UnsafeRawPointer?
+    private struct WeakView { weak var view: UIView? }
+
+    private static let entry: (GetGraph, GetContext)? = {
+        guard let ag = dlopen("/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph", RTLD_LAZY),
+              let graph = dlsym(ag, "AGGraphGetAttributeGraph"),
+              let context = dlsym(ag, "AGGraphGetContext") else { return nil }
+        return (unsafeBitCast(graph, to: GetGraph.self), unsafeBitCast(context, to: GetContext.self))
+    }()
+    private static var views: [UnsafeRawPointer: WeakView] = [:]
+
+    static func requestLayout(for attribute: UInt32) {
+        guard let (getGraph, getContext) = entry, let graph = getGraph(attribute),
+              let host = getContext(graph) else { return }
+        if let known = views[host]?.view {
+            known.setNeedsLayout()
+            return
+        }
+        guard malloc_size(host) > 0 else { return }
+        let object = Unmanaged<AnyObject>.fromOpaque(host).takeUnretainedValue()
+        var mirror: Mirror? = Mirror(reflecting: object)
+        while let m = mirror {
+            for child in m.children where child.label?.lowercased().contains("delegate") == true {
+                guard let view = child.value as? UIView else { continue }
+                CompatObservationTrace.log("host \(type(of: object)) \(child.label ?? "") \(String(describing: type(of: view)).prefix(60))")
+                views = views.filter { $0.value.view != nil }
+                views[host] = WeakView(view: view)
+                view.setNeedsLayout()
+                return
+            }
+            mirror = m.superclassMirror
+        }
+        CompatObservationTrace.log("host \(type(of: object)) has no view: \(Mirror(reflecting: object).children.compactMap(\.label))")
+    }
+}
+
 /// 记录“哪个界面节点读过哪个属性”。节点用弱引用保存，界面销毁后自动失效。
 private final class CompatObservationStorage: @unchecked Sendable {
     private let lock = NSLock()
@@ -323,6 +351,7 @@ private final class CompatObservationStorage: @unchecked Sendable {
                 guard attribute != CompatGraphAPI.none else { continue }
                 CompatInputSwitch.markInputChanged(attribute, weak: weak, api: api)
                 api.invalidate(attribute)
+                CompatGraphHosts.requestLayout(for: attribute)
                 if CompatObservationTrace.enabled, api.input?.kind(of: attribute).contains("RootView>") == true { root.follow(weak, api) }
             }
         }
