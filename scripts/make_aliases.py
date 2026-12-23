@@ -161,6 +161,7 @@ TYPE_MAP = [
 # 方法/标签还原规则
 NAME_FIXUPS = [
     # 地图接口：扩展归属与遵循所在模块是 _MapKit_SwiftUI（须在通用 SwiftUI 规则之前）
+    ("(extension in NoctraCompat):_MapKit_SwiftUI.MapContent.", "(extension in _MapKit_SwiftUI):_MapKit_SwiftUI.MapContent."),
     ("(extension in NoctraCompat):SwiftUI.View._c_mapStyle", "(extension in _MapKit_SwiftUI):SwiftUI.View.mapStyle"),
     ("(extension in NoctraCompat):SwiftUI.View._c_onMapCameraChange", "(extension in _MapKit_SwiftUI):SwiftUI.View.onMapCameraChange"),
     ("(extension in NoctraCompat):SwiftUI.ForEach< where C: _MapKit_SwiftUI.MapContent>", "(extension in _MapKit_SwiftUI):SwiftUI.ForEach< where C: _MapKit_SwiftUI.MapContent>"),
