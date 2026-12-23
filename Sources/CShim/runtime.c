@@ -1295,6 +1295,17 @@ static SEL g_sel_set_override_traits;
 
 static double compat_now_seconds(void) { return CFAbsoluteTimeGetCurrent(); }
 
+// 调试开关：Documents/compat_off_traitloose.flag 存在时，“只有环境变化”的特征从第一次起就节流，每秒最多放行一次
+static int compat_trait_strict(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/Documents/compat_off_traitloose.flag", getenv("HOME") ?: "");
+        cached = access(path, F_OK) == 0;
+    }
+    return cached;
+}
+
 static const char *compat_trait_body(id tc, char *buf, size_t len) {
     if (!tc) return NULL;
     id d = ((id (*)(id, SEL))objc_msgSend)(tc, sel_registerName("description"));
@@ -1347,7 +1358,8 @@ static void compat_set_override_traits(id self, SEL _cmd, id traits, id child) {
             if (slot) {
                 if (now - slot->windowStart > 1.0) { slot->windowStart = now; slot->count = 0; }
                 slot->count++;
-                if (slot->count > 10 && now - slot->lastPass < 0.5) {
+                int strict = compat_trait_strict();
+                if (slot->count > (strict ? 0 : 10) && now - slot->lastPass < (strict ? 1.0 : 0.5)) {
                     // 记下最新一次，稍后补发
                     CFRetain((CFTypeRef)traits);
                     if (slot->pendingTraits) CFRelease((CFTypeRef)slot->pendingTraits);
@@ -1356,7 +1368,7 @@ static void compat_set_override_traits(id self, SEL _cmd, id traits, id child) {
                     if (!slot->pendingChild) { CFRetain((CFTypeRef)child); slot->pendingChild = child; }
                     if (!slot->scheduled) {
                         slot->scheduled = 1;
-                        double wait = 0.5 - (now - slot->lastPass);
+                        double wait = (strict ? 1.0 : 0.5) - (now - slot->lastPass);
                         if (wait < 0.05) wait = 0.05;
                         dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), slot, compat_trait_flush);
                     }
