@@ -231,6 +231,8 @@ def normalize_demangled(s: str) -> str:
     s = re.sub(r"NoctraCompat\.Compat(?=[A-Z_])", "SwiftUI.", s)
     for src, dst in NAME_FIXUPS:
         s = s.replace(src, dst)
+    # 地图内容协议是兼容库自己的协议，其扩展方法反解后不带“(extension in ...)”前缀，补上苹果的归属模块
+    s = re.sub(r"(?<!\):)_MapKit_SwiftUI\.MapContent\.(tag|stroke)<", r"(extension in _MapKit_SwiftUI):_MapKit_SwiftUI.MapContent.\1<", s)
     # 兼容 SwiftUI/UIKit/Network/Symbols 扩展上下文差异
     s = re.sub(r"\(extension in NoctraCompat\):([A-Za-z0-9_]+)\.", r"(extension in \1):\1.", s)
     # 某些 conformance 描述符里出现 "NoctraCompat." 剩余前缀
