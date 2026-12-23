@@ -743,6 +743,11 @@ static void compat_install_ios17_methods(void) {
 // 系统已有（含父类、私有实现）时不覆盖
 #define ADD(name, imp, types) do { SEL s_ = sel_registerName(name); \
         if (!class_respondsToSelector(c, s_)) class_addMethod(c, s_, (IMP)(imp), types); } while (0)
+    // iOS 16.6+：通行密钥凭证的 attachment（0 = 本机 platform，1 = 外接安全钥匙 crossPlatform）
+    if ((c = objc_getClass("ASAuthorizationPlatformPublicKeyCredentialAssertion"))) ADD("attachment", compat_ret_long_0, "q@:");
+    if ((c = objc_getClass("ASAuthorizationPlatformPublicKeyCredentialRegistration"))) ADD("attachment", compat_ret_long_0, "q@:");
+    if ((c = objc_getClass("ASAuthorizationSecurityKeyPublicKeyCredentialAssertion"))) ADD("attachment", compat_ret_long_1, "q@:");
+    if ((c = objc_getClass("ASAuthorizationSecurityKeyPublicKeyCredentialRegistration"))) ADD("attachment", compat_ret_long_1, "q@:");
     if ((c = objc_getClass("UITraitCollection"))) {
         ADD("changedTraitsFromTraitCollection:", compat_tc_changed_traits, "@@:@");
         ADD("traitCollectionByReplacingObject:forTrait:", compat_tc_replacing, "@@:@@");

@@ -10,6 +10,9 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatASAuthorizationPublicKeyCredentialPRFAssertionInput", "AuthenticationServices.ASAuthorizationPublicKeyCredentialPRFAssertionInput"),
+    ("NoctraCompat.CompatASAuthorizationPublicKeyCredentialPRFRegistrationInput", "AuthenticationServices.ASAuthorizationPublicKeyCredentialPRFRegistrationInput"),
+    ("NoctraCompat.CompatASAuthorizationPublicKeyCredentialPRFRegistrationOutput", "AuthenticationServices.ASAuthorizationPublicKeyCredentialPRFRegistrationOutput"),
     ("NoctraCompat.CompatAnnouncementPriorityAttribute", "(extension in Accessibility):Foundation.AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute"),
     ("NoctraCompat.CompatIntentParameterDependency", "AppIntents.IntentParameterDependency"),
     ("NoctraCompat.CompatIntentProjection", "AppIntents.IntentProjection"),
