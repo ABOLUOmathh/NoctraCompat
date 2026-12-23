@@ -73,6 +73,26 @@ private enum root {
     }
 }
 
+/// 刷新风暴检测：同一属性 1 秒内变更通知超过 60 次时记录一次（模型类型 + 属性路径），用于定位界面死循环
+private enum CompatChangeStorm {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var window: [AnyKeyPath: (start: TimeInterval, n: Int)] = [:]
+    nonisolated(unsafe) private static var reported = Set<AnyKeyPath>()
+
+    static func count(_ keyPath: AnyKeyPath, _ subject: @autoclosure () -> String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        var w = window[keyPath] ?? (now, 0)
+        if now - w.start > 1 { w = (now, 0) }
+        w.n += 1
+        window[keyPath] = w
+        let fire = w.n == 60 && !reported.contains(keyPath)
+        if fire { reported.insert(keyPath); if window.count > 2048 { window.removeAll() } }
+        lock.unlock()
+        if fire { compatNote("obs-storm \(subject()) \(keyPath)") }
+    }
+}
+
 /// 内部可观察变更广播通知名（供需要时驱动 UI 刷新）
 public enum CompatObservationEvents {
     public static let didMutateNotification = Notification.Name("NoctraCompat.ObservationDidMutate")
@@ -543,6 +563,7 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
+        CompatChangeStorm.count(keyPath, "\(Subject.self)")
         let n = storage.notifyChange(keyPath)
         CompatObservationTrace.sequence(Subject.self, "change \(type(of: keyPath)) readers=\(n)")
         CompatObservationTrace.log("change \(Subject.self) readers=\(n)")
