@@ -65,6 +65,7 @@ __attribute__((constructor)) static void install(void) {
 
 // ---- 以下仅用于独立标识的测试版 ----
 #include <CoreFoundation/CoreFoundation.h>
+#include <objc/objc-exception.h>
 #include <Security/Security.h>
 #include <dispatch/dispatch.h>
 #include <objc/message.h>
@@ -264,6 +265,30 @@ static void dump_ui(void *unused) {
     CFRelease(text);
 }
 
+// 仅测试版：程序因未捕获的异常退出前，把异常名称、原因和调用栈写进 Documents/exception.txt
+static void (*prev_exc_handler)(id);
+static void log_uncaught(id e) {
+    id (*msg)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    const char *(*cs)(id, SEL) = (const char *(*)(id, SEL))objc_msgSend;
+    id name = msg(e, sel_registerName("name")), reason = msg(e, sel_registerName("reason"));
+    id stack = msg(msg(e, sel_registerName("callStackSymbols")), sel_registerName("description"));
+    const char *home = getenv("HOME");
+    char path[600];
+    snprintf(path, sizeof path, "%s/Documents/exception.txt", home ?: "/tmp");
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "name: %s\nreason: %s\n%s\n", name ? cs(name, sel_registerName("UTF8String")) : "?",
+                reason ? cs(reason, sel_registerName("UTF8String")) : "?",
+                stack ? cs(stack, sel_registerName("UTF8String")) : "");
+        fclose(f);
+    }
+    if (prev_exc_handler) prev_exc_handler(e);
+}
+__attribute__((constructor(101))) static void install_exception_log(void) {
+    if (!is_test_build()) return;
+    prev_exc_handler = (void (*)(id))objc_setUncaughtExceptionHandler((objc_uncaught_exception_handler)log_uncaught);
+}
+
 __attribute__((constructor)) static void install_test_only(void) {
     if (!is_test_build()) return;
     SEL sel = sel_registerName("containerURLForSecurityApplicationGroupIdentifier:");
@@ -285,6 +310,7 @@ __attribute__((constructor(200))) static void list_missing_selectors(void) {
     snprintf(path, sizeof path, "%s/Documents/missing_sels.txt", home);
     FILE *f = fopen(path, "w");
     if (!f) return;
+    setvbuf(f, 0, _IOLBF, 0);
     const char *segments[] = {"__DATA", "__DATA_CONST", "__DATA_DIRTY"};
     // 主程序所在的 .app 目录
     char app[600];
