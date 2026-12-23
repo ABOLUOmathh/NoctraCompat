@@ -523,3 +523,29 @@ _ios16compat_call_resolve:
 .p2align 2
 "_$s10AppIntents15IntentParameterCA2A0A6Entity9ValueTypeRpzrlE5title11description7default07requestF6Dialog0k14DisambiguationL023inputConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_APSg09UnwrappedG0QzSgAA0cL0VSgAwA05InputoP0OYttcfC":
     b "_$s10AppIntents15IntentParameterCA2A0A6Entity9ValueTypeRpzrlE5title11description7default07requestF6Dialog0k14DisambiguationL023inputConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_APSg09UnwrappedG0QzSgYtAA0cL0VSgAwA05InputoP0OYttcfC"
+
+// ---- Muse 需要的 iOS 17/18 接口 ----
+.text
+// 图片的亮度余量（iOS 18）：旧系统只有标准动态范围，恒为 1
+.globl _CGImageGetContentHeadroom
+.p2align 2
+_CGImageGetContentHeadroom:
+    fmov s0, #1.0
+    ret
+// 性能统计快照（iOS 17）：旧系统没有，返回空
+.globl __MXSignpostMetricsSnapshot
+.p2align 2
+__MXSignpostMetricsSnapshot:
+    mov x0, #0
+    ret
+// Swift 6 的异常传递例程：只在 C++ 异常穿过 Swift 栈帧时被调用，旧系统上让展开继续
+.globl __swift_exceptionPersonality
+.p2align 2
+__swift_exceptionPersonality:
+    mov w0, #8
+    ret
+// GlobalActor.preconditionIsolated（iOS 17）：只是调试断言，旧系统上不检查
+.globl "_$ss11GlobalActorPsE20preconditionIsolated_4file4lineySSyXK_s12StaticStringVSutFZ"
+.p2align 2
+"_$ss11GlobalActorPsE20preconditionIsolated_4file4lineySSyXK_s12StaticStringVSutFZ":
+    ret

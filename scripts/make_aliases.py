@@ -264,7 +264,8 @@ def is_data_symbol(sym: str) -> bool:
     if sym.startswith("_OBJC_"):
         return True
     # C 常量：_kXxx、_UIXxx、_AVXxxKey、_AVXxxNotification
-    return bool(re.match(r"_(k[A-Z]|UI(AccessibilityTrait|Menu|TextContentType)|AV\w+(Key|Notification)$)", sym))
+    return bool(re.match(r"_(k[A-Z]|UI(AccessibilityTrait|Menu|TextContentType|AccessibilityPriority|AccessibilitySpeechAttribute|TextItem\w*AttributeName)"
+                         r"|AV\w+(Key|Notification)$|HKQuantityTypeIdentifier|CBConnectPeripheralOption)", sym))
 
 
 def generate_fallback_asm(missing_syms, out_path: Path):

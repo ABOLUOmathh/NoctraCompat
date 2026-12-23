@@ -76,8 +76,10 @@ __attribute__((constructor)) static void install(void) {
 static int is_test_build(void) {
     static int state = -1;
     if (state < 0) {
+        // 打包时写入的本地签名标记；旧的独立标识测试版以 local. 开头
+        CFTypeRef mark = CFBundleGetValueForInfoDictionaryKey(CFBundleGetMainBundle(), CFSTR("iOS16CompatLocalSign"));
         CFStringRef b = CFBundleGetIdentifier(CFBundleGetMainBundle());
-        state = b && CFStringHasPrefix(b, CFSTR("local."));
+        state = mark == kCFBooleanTrue || (b && CFStringHasPrefix(b, CFSTR("local.")));
     }
     return state;
 }
@@ -262,20 +264,8 @@ static void dump_ui(void *unused) {
     CFRelease(text);
 }
 
-// 应用按自身标识判断“是否为主程序”。测试版换了标识，应用自己查询时给出它原本的标识；系统框架查询不受影响
-static IMP system_bundle_id;
-static id app_bundle_id(id self, SEL cmd) {
-    Dl_info d;
-    id main = MSG(id)((id)objc_getClass("NSBundle"), sel_registerName("mainBundle"));
-    if (self == main && dladdr(__builtin_return_address(0), &d) && d.dli_fname && strstr(d.dli_fname, "/ChatGPT.app/"))
-        return (id)CFSTR("com.openai.chat");
-    return ((id(*)(id, SEL))system_bundle_id)(self, cmd);
-}
-
 __attribute__((constructor)) static void install_test_only(void) {
     if (!is_test_build()) return;
-    Method b = class_getInstanceMethod(objc_getClass("NSBundle"), sel_registerName("bundleIdentifier"));
-    if (b) system_bundle_id = method_setImplementation(b, (IMP)app_bundle_id);
     SEL sel = sel_registerName("containerURLForSecurityApplicationGroupIdentifier:");
     Class fm = objc_getClass("NSFileManager");
     Method m = class_getInstanceMethod(fm, sel);
@@ -296,9 +286,15 @@ __attribute__((constructor(200))) static void list_missing_selectors(void) {
     FILE *f = fopen(path, "w");
     if (!f) return;
     const char *segments[] = {"__DATA", "__DATA_CONST", "__DATA_DIRTY"};
+    // 主程序所在的 .app 目录
+    char app[600];
+    strlcpy(app, _dyld_get_image_name(0) ?: "", sizeof app);
+    char *cut = strstr(app, ".app/");
+    if (!cut) { fclose(f); return; }
+    cut[5] = 0;
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
-        if (!name || !strstr(name, "/ChatGPT.app/") || strstr(name, "iOS16Compat")) continue;
+        if (!name || strncmp(name, app, strlen(app)) || strstr(name, "iOS16Compat")) continue;
         for (int s = 0; s < 3; s++) {
             unsigned long size = 0;
             const char *const *refs = (const char *const *)getsectiondata((const struct mach_header_64 *)_dyld_get_image_header(i), segments[s], "__objc_selrefs", &size);
