@@ -467,14 +467,14 @@ static void trace_net(void *ctx) {
         if (!mr && !md) continue;
         if (mr) {
             net_resp_fn orig = (net_resp_fn)method_getImplementation(mr);
-            method_setImplementation(mr, imp_implementationWithBlock(^(id self, id session, id task, id response, id handler) {
+            method_setImplementation(mr, imp_implementationWithBlock((id)^(id self, id session, id task, id response, id handler) {
                 net_resp_log(task, response);
                 orig(self, sr, session, task, response, handler);
             }));
         }
         if (md) {
             net_data_fn orig = (net_data_fn)method_getImplementation(md);
-            method_setImplementation(md, imp_implementationWithBlock(^(id self, id session, id task, id data) {
+            method_setImplementation(md, imp_implementationWithBlock((id)^(id self, id session, id task, id data) {
                 net_data_log(task, data);
                 orig(self, sd, session, task, data);
             }));
