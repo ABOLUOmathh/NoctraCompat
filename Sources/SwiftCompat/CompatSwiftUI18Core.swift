@@ -769,3 +769,18 @@ extension UIView {
         _compatAnimate(animation, changes, completion)
     }
 }
+
+// MARK: iOS 17 列表 trait 键
+// SwiftUI 的 .listSectionSpacing(_:) / .selectionDisabled(_:) 是内联函数，App 自己构造
+// _TraitWritingModifier<键>，键类型在 iOS 16 不存在，渲染时求关联类型找不到就 fatalError 闪退。
+// 这里提供同名键（别名为 SwiftUI.ListSectionSpacingTraitKey / IsSelectionEnabledTraitKey），
+// 值类型与系统一致；iOS 16 的列表不读取这些 trait，相当于忽略该设置。
+
+@available(iOS 17.0, *)
+public struct CompatListSectionSpacingTraitKey: _ViewTraitKey {
+    public static var defaultValue: ListSectionSpacing? { nil }
+}
+
+public struct CompatIsSelectionEnabledTraitKey: _ViewTraitKey {
+    public static var defaultValue: Bool { true }
+}
