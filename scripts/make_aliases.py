@@ -10,6 +10,9 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatIntentParameterDependency", "AppIntents.IntentParameterDependency"),
+    ("NoctraCompat.CompatIntentProjection", "AppIntents.IntentProjection"),
+    ("NoctraCompat.Compat_IntentValueRepresentable", "AppIntents._IntentValueRepresentable"),
     ("NoctraCompat.CompatFinanceAuthorizationStatus", "FinanceKit.AuthorizationStatus"),
     ("NoctraCompat.CompatFinanceStore", "FinanceKit.FinanceStore"),
     ("NoctraCompat.CompatPurchaseIntent", "StoreKit.PurchaseIntent"),

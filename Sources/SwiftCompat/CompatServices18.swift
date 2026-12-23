@@ -263,3 +263,49 @@ extension EntityProperty where Value.ValueType == IntentPerson {
     @_silgen_name("$s10AppIntents14EntityPropertyCA2A12IntentPersonV9ValueTypeRtzrlEACyxGycfC")
     public static func _compatInit() -> EntityProperty<Value> { _sysInit(title: "") }
 }
+
+// MARK: 快捷指令参数之间的依赖（iOS 17 起；iOS 16 系统不会填充，读取时为空）
+
+public final class CompatIntentProjection<Intent: AppIntent>: @unchecked Sendable {
+    let intent: Intent
+    init(intent: Intent) { self.intent = intent }
+
+    @_silgen_name("$s10AppIntents16IntentProjectionC13dynamicMember13UnwrappedTypeQyd__s7KeyPathCyxqd__G_tcAA01_C5ValueRd__luig")
+    public func _compatMember<V: _IntentValue>(_ path: KeyPath<Intent, V>) -> V.UnwrappedType {
+        if let value = intent[keyPath: path] as? V.UnwrappedType { return value }
+        fatalError("[iOS16Compat] intent projection has no value")
+    }
+}
+
+public final class CompatIntentParameterDependency<Intent: AppIntent>: @unchecked Sendable {
+    init(_empty: Void) {}
+
+    @_silgen_name("$s10AppIntents25IntentParameterDependencyCyACyxGs7KeyPathCyxqd_0_GcAA01_C5ValueRd__s8SendableRd__AA0cD0Cyqd__GRbd_0_r0_lufC")
+    public static func _compatInit<V: _IntentValue & Sendable, P: IntentParameter<V>>(_ path: __owned KeyPath<Intent, P>)
+        -> CompatIntentParameterDependency<Intent> { CompatIntentParameterDependency(_empty: ()) }
+
+    @_silgen_name("$s10AppIntents25IntentParameterDependencyC12wrappedValueAA0C10ProjectionCyxGSgvg")
+    public func _compatValue() -> CompatIntentProjection<Intent>? { nil }
+}
+
+public protocol Compat_IntentValueRepresentable: _IntentValue {
+    var asIntentValue: any _IntentValue { get }
+    static var allIntentValueTypes: [any _IntentValue.Type] { get }
+}
+
+extension IntentFile {
+    @_silgen_name("$s10AppIntents10IntentFileV21availableContentTypesSay22UniformTypeIdentifiers6UTTypeVGvg")
+    public func _compatTypes() -> [UTType] { type.map { [$0] } ?? [] }
+
+    /// iOS 16 的文件参数只提供数据：写成临时文件后交给处理函数
+    @_silgen_name("$s10AppIntents10IntentFileV04withD011contentType16allowOpenInPlace11fileHandlerx07UniformG11Identifiers6UTTypeV_Sbx10Foundation3URLV_SbtYaKctYaKlF")
+    public func _compatWithFile<T>(contentType: UTType, allowOpenInPlace: Bool,
+                                   fileHandler: (URL, Bool) async throws -> T) async throws -> T {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent((filename as NSString).lastPathComponent)
+        try data.write(to: url)
+        return try await fileHandler(url, false)
+    }
+}
