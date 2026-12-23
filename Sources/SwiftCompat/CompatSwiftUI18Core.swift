@@ -339,15 +339,15 @@ extension View {
     public func _c_presentationContentInteraction(_ behavior: CompatPresentationContentInteraction) -> some View { self }
     public func _c_presentationSizing<S: CompatPresentationSizing>(_ sizing: S) -> some View { self }
 
-    @ViewBuilder
     public func _c_popover<C: View>(
         isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor, @ViewBuilder content: @escaping () -> C
     ) -> some View {
-        if CompatSwitch.off("popover") {
-            self
-        } else {
-            self.popover(isPresented: isPresented, attachmentAnchor: attachmentAnchor, arrowEdge: .top, content: content)
+        // 排查：popoverconst = 保留弹出框但永不显示；popoversheet = 改用 sheet（iPhone 上 16.3 的 popover 本来就以 sheet 呈现）
+        if CompatSwitch.off("popoversheet") {
+            return AnyView(self.sheet(isPresented: isPresented, content: content))
         }
+        let binding = CompatSwitch.off("popoverconst") ? .constant(false) : isPresented
+        return AnyView(self.popover(isPresented: binding, attachmentAnchor: attachmentAnchor, arrowEdge: .top, content: content))
     }
     public func _c_popover<Item: Identifiable, C: View>(
         item: Binding<Item?>, attachmentAnchor: PopoverAttachmentAnchor, @ViewBuilder content: @escaping (Item) -> C
