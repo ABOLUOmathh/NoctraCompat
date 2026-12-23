@@ -607,6 +607,6 @@ __ZNSt13exception_ptr31__from_native_exception_pointerEPv:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     str x0, [x8]
-    bl ___cxa_increment_exception_refcount
+    bl _compat_exception_incref
     ldp x29, x30, [sp], #16
     ret

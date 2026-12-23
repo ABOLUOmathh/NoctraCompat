@@ -319,13 +319,29 @@ bool swift_task_isCurrentExecutor(void *identity, uintptr_t implementation) {
 // 64 位异常头 __cxa_exception 共 128 字节，紧挨在异常对象之前；各字段偏移如下。
 #include <stdarg.h>
 #include <stdint.h>
-extern void *compat_get_terminate(void) __asm__("__ZSt13get_terminatev");
-extern void *compat_get_unexpected(void) __asm__("__ZSt14get_unexpectedv");
-extern void __cxa_decrement_exception_refcount(void *thrown);
+#include <dlfcn.h>
 extern void ios16compat_note(const char *text);
+// iOS 16 上这些函数在 libc++abi 里，libc++.1 不转出，链接时绑定会找不到：运行时按名字查找
+static void *compat_cxxabi(const char *name) {
+    void *f = dlsym(RTLD_DEFAULT, name);
+    if (!f) {
+        void *h = dlopen("/usr/lib/libc++abi.dylib", RTLD_LAZY | RTLD_NOLOAD);
+        if (h) f = dlsym(h, name);
+    }
+    return f;
+}
+static void *compat_get_terminate(void) { void *(*f)(void) = compat_cxxabi("_ZSt13get_terminatev"); return f ? f() : 0; }
+static void *compat_get_unexpected(void) { void *(*f)(void) = compat_cxxabi("_ZSt14get_unexpectedv"); return f ? f() : 0; }
+__attribute__((visibility("hidden"))) void compat_exception_incref(void *thrown) {
+    static void (*f)(void *);
+    if (!f) f = compat_cxxabi("__cxa_increment_exception_refcount");
+    if (f && thrown) f(thrown);
+}
 static void compat_exception_cleanup(int reason, void *unwind_header) {
+    static void (*dec)(void *);
     if (reason != 1 /* _URC_FOREIGN_EXCEPTION_CAUGHT */) abort();
-    __cxa_decrement_exception_refcount((char *)unwind_header + 32);
+    if (!dec) dec = compat_cxxabi("__cxa_decrement_exception_refcount");
+    if (dec) dec((char *)unwind_header + 32);
 }
 __attribute__((visibility("default")))
 void *__cxa_init_primary_exception(void *object, void *type_info, void (*destructor)(void *)) {
