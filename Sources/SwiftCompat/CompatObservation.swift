@@ -183,28 +183,39 @@ public func _compatDumpUpdates() {
     }
     // 最内层节点的各个来源，逐级向上
     typealias GetValue = @convention(c) (UInt32, UInt32, UnsafeRawPointer?) -> NSRange
+    typealias GetState = @convention(c) (UInt32) -> UInt8
+    typealias GetSource = @convention(c) (UInt32) -> UInt32
     let ag = dlopen("/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph", RTLD_LAZY)
-    let getValue = dlsym(ag, "AGGraphGetValue").map { unsafeBitCast($0, to: GetValue.self) }
+    guard let getValue = dlsym(ag, "AGGraphGetValue").map({ unsafeBitCast($0, to: GetValue.self) }),
+          let getState = dlsym(ag, "AGGraphGetValueState").map({ unsafeBitCast($0, to: GetState.self) }),
+          let getSource = dlsym(ag, "AGGraphGetIndirectAttribute").map({ unsafeBitCast($0, to: GetSource.self) }) else { return }
     var pending: [(UInt32, Int)] = [(innermost, 0)]
     var visited: Set<UInt32> = []
     while !pending.isEmpty, visited.count < 24 {
-        let (attribute, level) = pending.removeFirst()
-        guard attribute != CompatGraphAPI.none, attribute & 3 == 0, visited.insert(attribute).inserted else { continue }
+        var (attribute, level) = pending.removeFirst()
+        guard visited.insert(attribute).inserted else { continue }
+        var hops = 0
+        while attribute & 3 == 1, hops < 8 {
+            let source = getSource(attribute)
+            compatNote("src \(level) indirect #\(attribute) -> #\(source)")
+            attribute = source
+            hops += 1
+        }
+        guard attribute & 3 == 0, attribute > 64 else { continue }
         let info = input.getInfo(attribute)
         guard let type = UnsafeRawPointer(bitPattern: info.location) else { continue }
-        compatNote("src \(level) #\(attribute) " + String(input.kind(of: attribute, limit: 200)) + " => " + String(input.value(of: attribute).prefix(170)))
-        if level > 0, let getValue {
+        let state = getState(attribute)
+        compatNote("src \(level) #\(attribute) state=\(state) " + String(input.kind(of: attribute, limit: 170)) + " => " + String(input.value(of: attribute).prefix(170)))
+        if level > 0, state & 7 == 0 {
             let value = getValue(attribute, 0, type.load(fromByteOffset: 8, as: UnsafeRawPointer?.self))
             if let p = UnsafeRawPointer(bitPattern: value.location) {
                 compatNote("src   value " + (0..<6).map { String(p.load(fromByteOffset: $0 * 8, as: UInt.self), radix: 16) }.joined(separator: " "))
             }
         }
         guard level < 4, let body = UnsafeRawPointer(bitPattern: info.length) else { continue }
-        for i in 0..<4 {
-            let raw = body.load(fromByteOffset: i * 4, as: UInt32.self)
-            // 间接节点（最低位为 1）记录里首个字段是来源
-            if raw > 64, raw < innermost + 0x20000 { pending.append((raw & ~3, level + 1)) }
-        }
+        let words = (0..<4).map { body.load(fromByteOffset: $0 * 4, as: UInt32.self) }
+        compatNote("src   body " + words.map { String($0) }.joined(separator: " "))
+        for raw in words where raw > 64 && raw & 3 < 2 && raw < innermost + 0x20000 { pending.append((raw, level + 1)) }
     }
 }
 
