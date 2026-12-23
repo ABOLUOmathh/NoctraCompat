@@ -683,6 +683,9 @@ public struct CompatSubview: View, Identifiable {
 
 public struct CompatSubviewsCollection: RandomAccessCollection, View {
     var items: [CompatSubview]
+    /// ForEach(sections:) 无法在 iOS 16 上把内容拆成分组时，保留原始内容；
+    /// Group(subviews:) 遇到它会直接渲染原内容（保留其中原生 Section），避免 Section 套 Section 导致列表为空。
+    var sectionPassthrough: AnyView? = nil
     public var startIndex: Int { 0 }
     public var endIndex: Int { items.count }
     public subscript(index: Int) -> CompatSubview { items[index] }
@@ -708,10 +711,11 @@ public struct CompatSectionConfiguration: Identifiable {
     public let id: ID
     var values = CompatContainerValues()
     var items: [CompatSubview]
+    var passthrough: AnyView? = nil
     public var containerValues: CompatContainerValues { values }
     public var header: CompatSubviewsCollection { CompatSubviewsCollection(items: []) }
     public var footer: CompatSubviewsCollection { CompatSubviewsCollection(items: []) }
-    public var content: CompatSubviewsCollection { CompatSubviewsCollection(items: items) }
+    public var content: CompatSubviewsCollection { CompatSubviewsCollection(items: items, sectionPassthrough: passthrough) }
 }
 
 public struct CompatSectionCollection: RandomAccessCollection {
@@ -750,8 +754,13 @@ func compatDebugLog(_ msg: @autoclosure () -> String) {
 public struct CompatGroupElementsOfContent<Subviews: View, Content: View>: View {
     let base: Subviews
     let transform: (CompatSubviewsCollection) -> Content
+    @ViewBuilder
     public var body: some View {
-        _VariadicView.Tree(CompatVariadicRoot { transform(CompatSubviewsCollection(items: $0)) }) { base }
+        if let c = base as? CompatSubviewsCollection, let whole = c.sectionPassthrough {
+            whole
+        } else {
+            _VariadicView.Tree(CompatVariadicRoot { transform(CompatSubviewsCollection(items: $0)) }) { base }
+        }
     }
 }
 
@@ -818,8 +827,11 @@ extension ForEach where Data == CompatForEachSectionCollection<Content>, ID == C
     public static func _compatInit<V: View>(
         sections view: V, content: @escaping (CompatSectionConfiguration) -> Content
     ) -> ForEach<Data, ID, Content> {
-        let section = CompatSectionConfiguration(id: .init(raw: 0), items: _compatSubviews(of: view))
-        compatDebugLog("ForEach(sections:) view=\(V.self) items=\(section.items.count)")
+        var section = CompatSectionConfiguration(id: .init(raw: 0), items: _compatSubviews(of: view))
+        if !(view is CompatSubviewsCollection), !(view is CompatSubviewsCollectionSlice), !(view is CompatSubview) {
+            section.passthrough = AnyView(view)
+        }
+        compatDebugLog("ForEach(sections:) view=\(V.self) items=\(section.items.count) passthrough=\(section.passthrough != nil)")
         return ForEach(CompatForEachSectionCollection<Content>(items: [section]), id: \.id, content: content)
     }
 }
