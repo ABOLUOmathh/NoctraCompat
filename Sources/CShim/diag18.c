@@ -212,8 +212,20 @@ static void dump_ui(void *unused) {
     CFRelease(text);
 }
 
+// 应用按自身标识判断“是否为主程序”。测试版换了标识，应用自己查询时给出它原本的标识；系统框架查询不受影响
+static IMP system_bundle_id;
+static id app_bundle_id(id self, SEL cmd) {
+    Dl_info d;
+    id main = MSG(id)((id)objc_getClass("NSBundle"), sel_registerName("mainBundle"));
+    if (self == main && dladdr(__builtin_return_address(0), &d) && d.dli_fname && strstr(d.dli_fname, "/ChatGPT.app/"))
+        return (id)CFSTR("com.openai.chat");
+    return ((id(*)(id, SEL))system_bundle_id)(self, cmd);
+}
+
 __attribute__((constructor)) static void install_test_only(void) {
     if (!is_test_build()) return;
+    Method b = class_getInstanceMethod(objc_getClass("NSBundle"), sel_registerName("bundleIdentifier"));
+    if (b) system_bundle_id = method_setImplementation(b, (IMP)app_bundle_id);
     SEL sel = sel_registerName("containerURLForSecurityApplicationGroupIdentifier:");
     Class fm = objc_getClass("NSFileManager");
     Method m = class_getInstanceMethod(fm, sel);
