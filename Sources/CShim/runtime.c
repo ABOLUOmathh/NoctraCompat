@@ -596,7 +596,80 @@ static signed char compat_app_open_url(id self, SEL _cmd, id url) {
     return 0;
 }
 
+// ---- iOS 17/18 新增、应用未做版本判断就直接调用的方法（2026-12-23 排查结果） ----
+#define MSGC(R, ...) ((R(*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
+
+// CASpringAnimation：按“感知时长 + 回弹”换算弹簧参数（质量为 1）
+static id compat_ca_spring_init(id self, SEL _cmd, double duration, double bounce) {
+    double w = 2 * 3.14159265358979323846 / (duration > 0.001 ? duration : 0.001);
+    if (bounce > 1) bounce = 1;
+    if (bounce < -0.99) bounce = -0.99;
+    self = MSGC(id)(self, sel_registerName("init"));
+    MSGC(void, double)(self, sel_registerName("setMass:"), 1.0);
+    MSGC(void, double)(self, sel_registerName("setStiffness:"), w * w);
+    MSGC(void, double)(self, sel_registerName("setDamping:"), 2 * w * (bounce >= 0 ? 1 - bounce : 1 / (1 + bounce)));
+    MSGC(void, double)(self, sel_registerName("setDuration:"), MSGC(double)(self, sel_registerName("settlingDuration")));
+    return self;
+}
+
+// WKWebsiteDataStore：按标识区分的数据存储（iOS 17）在旧系统统一使用默认存储，保留登录状态
+static id compat_web_store_for_identifier(id self, SEL _cmd, id identifier) {
+    return MSGC(id)(self, sel_registerName("defaultDataStore"));
+}
+static void compat_remove_web_store(id self, SEL _cmd, id identifier, void *completion) {
+    struct compat_block_literal *blk = completion;
+    if (blk && blk->invoke) ((void (*)(void *, id))blk->invoke)(blk, nil);
+}
+
+// Metal：带步长参数的版本（iOS 17）转为旧接口；步长与顶点描述一致时结果相同
+static void compat_mtl_buf_stride(id self, SEL _cmd, id buf, unsigned long offset, unsigned long stride, unsigned long index) {
+    MSGC(void, id, unsigned long, unsigned long)(self, sel_registerName("setVertexBuffer:offset:atIndex:"), buf, offset, index);
+}
+static void compat_mtl_bufoff_stride(id self, SEL _cmd, unsigned long offset, unsigned long stride, unsigned long index) {
+    MSGC(void, unsigned long, unsigned long)(self, sel_registerName("setVertexBufferOffset:atIndex:"), offset, index);
+}
+static void compat_mtl_bytes_stride(id self, SEL _cmd, const void *bytes, unsigned long len, unsigned long stride, unsigned long index) {
+    MSGC(void, const void *, unsigned long, unsigned long)(self, sel_registerName("setVertexBytes:length:atIndex:"), bytes, len, index);
+}
+static void compat_mtl_cbuf_stride(id self, SEL _cmd, id buf, unsigned long offset, unsigned long stride, unsigned long index) {
+    MSGC(void, id, unsigned long, unsigned long)(self, sel_registerName("setBuffer:offset:atIndex:"), buf, offset, index);
+}
+static void compat_mtl_cbufoff_stride(id self, SEL _cmd, unsigned long offset, unsigned long stride, unsigned long index) {
+    MSGC(void, unsigned long, unsigned long)(self, sel_registerName("setBufferOffset:atIndex:"), offset, index);
+}
+static void compat_mtl_cbytes_stride(id self, SEL _cmd, const void *bytes, unsigned long len, unsigned long stride, unsigned long index) {
+    MSGC(void, const void *, unsigned long, unsigned long)(self, sel_registerName("setBytes:length:atIndex:"), bytes, len, index);
+}
+
+static void compat_install_ios17_methods(void) {
+    Class c;
+// 系统已有（含父类）时不覆盖
+#define ADD(name, imp, types) do { SEL s_ = sel_registerName(name); \
+        if (!class_respondsToSelector(c, s_)) class_addMethod(c, s_, (IMP)(imp), types); } while (0)
+    if ((c = objc_getClass("CASpringAnimation"))) ADD("initWithPerceptualDuration:bounce:", compat_ca_spring_init, "@@:dd");
+    if ((c = objc_getClass("WKWebsiteDataStore"))) {
+        c = object_getClass((id)c);
+        ADD("dataStoreForIdentifier:", compat_web_store_for_identifier, "@@:@");
+        ADD("removeDataStoreForIdentifier:completionHandler:", compat_remove_web_store, "v@:@@?");
+    }
+    if ((c = objc_getClass("MLModelConfiguration"))) {
+        ADD("optimizationHints", compat_ret_nil, "@@:");
+        ADD("setOptimizationHints:", compat_noop_1, "v@:@");
+    }
+    // Metal 编码器是驱动里的私有类，加在 NSObject 上即可覆盖所有实现
+    if ((c = objc_getClass("NSObject"))) {
+        ADD("setVertexBuffer:offset:attributeStride:atIndex:", compat_mtl_buf_stride, "v@:@QQQ");
+        ADD("setVertexBufferOffset:attributeStride:atIndex:", compat_mtl_bufoff_stride, "v@:QQQ");
+        ADD("setVertexBytes:length:attributeStride:atIndex:", compat_mtl_bytes_stride, "v@:^vQQQ");
+        ADD("setBuffer:offset:attributeStride:atIndex:", compat_mtl_cbuf_stride, "v@:@QQQ");
+        ADD("setBufferOffset:attributeStride:atIndex:", compat_mtl_cbufoff_stride, "v@:QQQ");
+        ADD("setBytes:length:attributeStride:atIndex:", compat_mtl_cbytes_stride, "v@:^vQQQ");
+    }
+#undef ADD
+}
+
 static void compat_install_objc_selectors(void) {
+    compat_install_ios17_methods();
     Class tcCls = objc_getClass("UITraitCollection");
     if (tcCls) {
         class_addMethod(tcCls, sel_registerName("sceneCaptureState"), (IMP)compat_ret_long_1, "q@:");
