@@ -90,6 +90,7 @@ xcrun --sdk iphoneos swiftc \
   -Xlinker -install_name -Xlinker "@rpath/libiOS16Compat.dylib" \
   -Xlinker -weak_framework -Xlinker SwiftUI \
   -Xlinker -alias_list -Xlinker "$BUILD/aliases.txt" \
+  -lc++ \
   -framework CoreFoundation \
   -framework Foundation \
   -framework UIKit \
