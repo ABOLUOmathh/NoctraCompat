@@ -101,6 +101,36 @@ private enum CompatChangeStorm {
     }
 }
 
+/// 比较写入前后值时读取属性：此期间的读取不登记为界面依赖
+private enum CompatQuietRead {
+    private static let key: pthread_key_t = {
+        var k = pthread_key_t()
+        pthread_key_create(&k, nil)
+        return k
+    }()
+    static var active: Bool { pthread_getspecific(key) != nil }
+
+    /// 只读取对象（类）上的属性；值类型的主体不做比较（返回 nil 表示按原逻辑直接通知）
+    static func read<Subject, Member>(_ subject: Subject, _ keyPath: KeyPath<Subject, Member>) -> Member? {
+        guard type(of: subject as Any) is AnyClass, MemoryLayout<Member>.size <= 256 else { return nil }
+        let was = pthread_getspecific(key)
+        pthread_setspecific(key, UnsafeRawPointer(bitPattern: 1))
+        defer { pthread_setspecific(key, was) }
+        return subject[keyPath: keyPath]
+    }
+
+    static func same<Member>(_ a: Member, _ b: Member?) -> Bool {
+        guard let b = b else { return false }
+        if let ea = a as? any Equatable { return equal(ea, b) }
+        var x = a, y = b
+        return withUnsafeBytes(of: &x) { px in withUnsafeBytes(of: &y) { py in px.elementsEqual(py) } }
+    }
+    private static func equal<E: Equatable>(_ a: E, _ b: Any) -> Bool {
+        guard let b = b as? E else { return false }
+        return a == b
+    }
+}
+
 /// 内部可观察变更广播通知名（供需要时驱动 UI 刷新）
 public enum CompatObservationEvents {
     public static let didMutateNotification = Notification.Name("NoctraCompat.ObservationDidMutate")
@@ -568,6 +598,7 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
+        if CompatQuietRead.active { return }
         CompatAccessList.current?.reads.append((storage, keyPath))
         let tracked = storage.recordRead(keyPath)
         CompatObservationTrace.sequence(Subject.self, "read \(type(of: keyPath)) \(tracked)")
@@ -596,8 +627,21 @@ public struct CompatObservationRegistrar: Sendable {
         keyPath: KeyPath<Subject, Member>,
         _ mutation: () throws -> T
     ) rethrows -> T {
-        willSet(subject, keyPath: keyPath)
-        defer { didSet(subject, keyPath: keyPath) }
+        // 写入前后值完全相同（可比较类型按 ==，其余按内存逐字节）时不发通知，避免界面反复写回同值造成无限刷新
+        let before = CompatQuietRead.read(subject, keyPath)
+        var notified = false
+        if before == nil {
+            willSet(subject, keyPath: keyPath)
+            notified = true
+        }
+        defer {
+            if notified {
+                didSet(subject, keyPath: keyPath)
+            } else if let before = before, !CompatQuietRead.same(before, CompatQuietRead.read(subject, keyPath)) {
+                willSet(subject, keyPath: keyPath)
+                didSet(subject, keyPath: keyPath)
+            }
+        }
         return try mutation()
     }
 }
