@@ -147,6 +147,10 @@ public struct CompatUITraitOverrides: CompatUIMutableTraits {
         get { read(trait) }
         set { write(trait, newValue) }
     }
+    public subscript<T: CompatUITraitDefinition>(_ trait: T.Type) -> T.Value where T.Value: RawRepresentable {
+        get { read(trait) }
+        set { write(trait, newValue) }
+    }
     public func contains(_ trait: any CompatUITraitDefinition.Type) -> Bool { values[ObjectIdentifier(trait)] != nil }
     public mutating func remove(_ trait: any CompatUITraitDefinition.Type) {
         values[ObjectIdentifier(trait)] = nil
@@ -226,7 +230,9 @@ extension UIViewController {
             if let parent, !system.isEmpty { parent.setOverrideTraitCollection(UITraitCollection(traitsFrom: system), forChild: self) }
         }
     }
-    public func _c_unregisterForTraitChanges(_ registration: any CompatUITraitChangeRegistration) {}
+    public func _c_unregisterForTraitChanges(_ registration: any CompatUITraitChangeRegistration) {
+        CompatTraitChanges.remove(self, registration)
+    }
 }
 
 extension UIPresentationController {
@@ -266,6 +272,7 @@ extension UITraitCollection {
     public subscript<T: CompatUITraitDefinition>(_ trait: T.Type) -> Bool where T.Value == Bool { lookup(trait) }
     public subscript<T: CompatUITraitDefinition>(_ trait: T.Type) -> T.Value
         where T.Value: RawRepresentable, T.Value.RawValue == Int { lookup(trait) }
+    public subscript<T: CompatUITraitDefinition>(_ trait: T.Type) -> T.Value where T.Value: RawRepresentable { lookup(trait) }
 
     private static func build(base: UITraitCollection?, _ mutations: (inout any CompatUIMutableTraits) -> Void) -> UITraitCollection {
         var overrides = CompatUITraitOverrides()

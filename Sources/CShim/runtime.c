@@ -114,6 +114,13 @@ extern void ios16compat_prewarm_dblanim_wt(void);
 extern const void *ios16compat_prewarm_never_intent_result_wt(void);
 extern const char _compat_never_intent_result_mc __asm__("_$ss5NeverO10AppIntents12IntentResultACMc");
 extern void *g_never_intent_result_wt[16];
+extern void ios16compat_new_conformances(const void **out);
+extern const void *g_cgsize_mn_slot, *g_cgpoint_mn_slot, *g_csc_mn_slot;
+extern void *g_cgsize_hash_wt[8], *g_cgpoint_hash_wt[8], *g_csc_cmp_wt[8];
+extern const char _compat_cgsize_hash_mc __asm__("_$sSo6CGSizeVSH12CoreGraphicsMc");
+extern const char _compat_cgpoint_hash_mc __asm__("_$sSo7CGPointVSH12CoreGraphicsMc");
+extern const char _compat_csc_cmp_mc __asm__("_$sSo21UIContentSizeCategoryaSL5UIKitMc");
+extern void ios16compat_install_trait_change_selectors(void);
 
 __attribute__((used, aligned(8)))
 void *_compat_gge_wp_storage[16] __asm__("_$s7SwiftUI20_GeometryGroupEffectVAA12ViewModifierAAWP");
@@ -781,6 +788,7 @@ static id compat_urlc_with_string_enc(id self, SEL _cmd, id str, signed char enc
 
 static void compat_install_ios17_methods(void) {
     Class c;
+    ios16compat_install_trait_change_selectors();
 // 系统已有（含父类、私有实现）时不覆盖
 #define ADD(name, imp, types) do { SEL s_ = sel_registerName(name); \
         if (!class_respondsToSelector(c, s_)) class_addMethod(c, s_, (IMP)(imp), types); } while (0)
@@ -1161,6 +1169,14 @@ static void compat_init_swift_metadata(void) {
         g_cgfloat_animatable_wt[0] = (void *)&_compat_cgfloat_anim_mc;
         memcpy(g_double_animatable_wt, awt, sizeof(g_double_animatable_wt));
         g_double_animatable_wt[0] = (void *)&_compat_double_anim_mc;
+    }
+    {
+        const void *o[6] = {0};
+        ios16compat_new_conformances(o);
+        // Hashable 见证表 5 项、Comparable 6 项；第 0 项换成我们的描述符
+        if (o[0] && o[3]) { memcpy(g_cgsize_hash_wt, o[0], 5 * sizeof(void *)); g_cgsize_hash_wt[0] = (void *)&_compat_cgsize_hash_mc; g_cgsize_mn_slot = o[3]; }
+        if (o[1] && o[4]) { memcpy(g_cgpoint_hash_wt, o[1], 5 * sizeof(void *)); g_cgpoint_hash_wt[0] = (void *)&_compat_cgpoint_hash_mc; g_cgpoint_mn_slot = o[4]; }
+        if (o[2] && o[5]) { memcpy(g_csc_cmp_wt, o[2], 6 * sizeof(void *)); g_csc_cmp_wt[0] = (void *)&_compat_csc_cmp_mc; g_csc_mn_slot = o[5]; }
     }
     const void *nir_wt = ios16compat_prewarm_never_intent_result_wt();
     if (nir_wt) {

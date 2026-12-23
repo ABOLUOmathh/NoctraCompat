@@ -312,3 +312,42 @@ bool swift_task_isCurrentExecutor(void *identity, uintptr_t implementation) {
     }
     return false;
 }
+
+
+// ---------------------------------------------------------------- libc++abi（iOS 17.4+）
+// 新版 std::make_exception_ptr 先分配异常对象，再用 __cxa_init_primary_exception 填异常头。
+// 64 位异常头 __cxa_exception 共 128 字节，紧挨在异常对象之前；各字段偏移如下。
+#include <stdarg.h>
+#include <stdint.h>
+extern void *compat_get_terminate(void) __asm__("__ZSt13get_terminatev");
+extern void *compat_get_unexpected(void) __asm__("__ZSt14get_unexpectedv");
+extern void __cxa_decrement_exception_refcount(void *thrown);
+extern void ios16compat_note(const char *text);
+static void compat_exception_cleanup(int reason, void *unwind_header) {
+    if (reason != 1 /* _URC_FOREIGN_EXCEPTION_CAUGHT */) abort();
+    __cxa_decrement_exception_refcount((char *)unwind_header + 32);
+}
+__attribute__((visibility("default")))
+void *__cxa_init_primary_exception(void *object, void *type_info, void (*destructor)(void *)) {
+    char *h = (char *)object - 128;
+    *(size_t *)(h + 8) = 0;                              // referenceCount
+    *(void **)(h + 16) = type_info;                      // exceptionType
+    *(void **)(h + 24) = (void *)destructor;             // exceptionDestructor
+    *(void **)(h + 32) = compat_get_unexpected();        // unexpectedHandler
+    *(void **)(h + 40) = compat_get_terminate();         // terminateHandler
+    *(uint64_t *)(h + 96) = 0x434C4E47432B2B00ULL;       // unwindHeader.exception_class = "CLNGC++\0"
+    *(void **)(h + 104) = (void *)compat_exception_cleanup;
+    return h;
+}
+// libc++ 断言失败时调用：记下原因后中止
+__attribute__((visibility("default"), noreturn))
+void compat_libcpp_verbose_abort(const char *format, ...) __asm__("__ZNSt3__122__libcpp_verbose_abortEPKcz");
+void compat_libcpp_verbose_abort(const char *format, ...) {
+    char text[400];
+    va_list ap;
+    va_start(ap, format);
+    vsnprintf(text, sizeof text, format, ap);
+    va_end(ap);
+    ios16compat_note(text);
+    abort();
+}

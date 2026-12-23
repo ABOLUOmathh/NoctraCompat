@@ -43,6 +43,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatSwiftUI18Core.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUI18Scroll.swift"
   "$ROOT/Sources/SwiftCompat/CompatUIKit18.swift"
+  "$ROOT/Sources/SwiftCompat/CompatTraitChanges17.swift"
   "$ROOT/Sources/SwiftCompat/CompatMisc18.swift"
   "$ROOT/Sources/SwiftCompat/CompatTabs18.swift"
   "$ROOT/Sources/SwiftCompat/CompatServices18.swift"

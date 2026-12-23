@@ -549,3 +549,64 @@ __swift_exceptionPersonality:
 .p2align 2
 "_$ss11GlobalActorPsE20preconditionIsolated_4file4lineySSyXK_s12StaticStringVSutFZ":
     ret
+
+// ---- iOS 18 新增协议一致性：CGSize/CGPoint : Hashable，UIContentSizeCategory : Comparable ----
+// 类型描述符槽与见证表在 runtime.c 构造函数里填写（见 CompatTraitChanges17.swift）
+.section __DATA,__data
+.p2align 3
+_compat_hashable_mp_ptr:
+    .quad _$sSHMp
+_compat_comparable_mp_ptr:
+    .quad _$sSLMp
+.globl _g_cgsize_mn_slot
+_g_cgsize_mn_slot:
+    .quad 0
+.globl _g_cgpoint_mn_slot
+_g_cgpoint_mn_slot:
+    .quad 0
+.globl _g_csc_mn_slot
+_g_csc_mn_slot:
+    .quad 0
+.globl _g_cgsize_hash_wt
+_g_cgsize_hash_wt:
+    .space 64, 0
+.globl _g_cgpoint_hash_wt
+_g_cgpoint_hash_wt:
+    .space 64, 0
+.globl _g_csc_cmp_wt
+_g_csc_cmp_wt:
+    .space 64, 0
+
+.section __TEXT,__const
+.p2align 2
+.globl _$sSo6CGSizeVSH12CoreGraphicsMc
+_$sSo6CGSizeVSH12CoreGraphicsMc:
+    .long (_compat_hashable_mp_ptr - .) + 1
+    .long (_g_cgsize_mn_slot - .)
+    .long (_g_cgsize_hash_wt - .)
+    .long 0x00000008
+.globl _$sSo7CGPointVSH12CoreGraphicsMc
+_$sSo7CGPointVSH12CoreGraphicsMc:
+    .long (_compat_hashable_mp_ptr - .) + 1
+    .long (_g_cgpoint_mn_slot - .)
+    .long (_g_cgpoint_hash_wt - .)
+    .long 0x00000008
+.globl _$sSo21UIContentSizeCategoryaSL5UIKitMc
+_$sSo21UIContentSizeCategoryaSL5UIKitMc:
+    .long (_compat_comparable_mp_ptr - .) + 1
+    .long (_g_csc_mn_slot - .)
+    .long (_g_csc_cmp_wt - .)
+    .long 0x00000008
+
+// ---- libc++（iOS 17.4+）：std::exception_ptr::__from_native_exception_pointer(void*) ----
+// exception_ptr 有非平凡析构，按值返回时结果写入 x8 指向的位置；引用计数加一
+.text
+.globl __ZNSt13exception_ptr31__from_native_exception_pointerEPv
+.p2align 2
+__ZNSt13exception_ptr31__from_native_exception_pointerEPv:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    str x0, [x8]
+    bl ___cxa_increment_exception_refcount
+    ldp x29, x30, [sp], #16
+    ret

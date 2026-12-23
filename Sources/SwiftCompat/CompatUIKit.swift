@@ -63,7 +63,7 @@ extension UIViewController {
         _ traits: [any CompatUITraitDefinition.Type],
         handler: @escaping (SelfType, UITraitCollection) -> Void
     ) -> any CompatUITraitChangeRegistration {
-        return CompatTraitChangeToken()
+        compatRegisterTraits(self, traits, handler: handler)
     }
 
     public var _c_contentUnavailableConfiguration: (any UIContentConfiguration)? {
@@ -98,10 +98,12 @@ extension UIView {
         _ traits: [any CompatUITraitDefinition.Type],
         handler: @escaping (SelfType, UITraitCollection) -> Void
     ) -> any CompatUITraitChangeRegistration {
-        return CompatTraitChangeToken()
+        compatRegisterTraits(self, traits, handler: handler)
     }
 
-    public func _c_unregisterForTraitChanges(_ registration: any CompatUITraitChangeRegistration) {}
+    public func _c_unregisterForTraitChanges(_ registration: any CompatUITraitChangeRegistration) {
+        CompatTraitChanges.remove(self, registration)
+    }
 
     public class func _c_animate(
         springDuration: TimeInterval = 0.5,
