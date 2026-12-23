@@ -504,13 +504,18 @@ private enum CompatReadRate {
                 let k = kinds.sorted { $0.value > $1.value }.prefix(5).map { "\($0.value)×\($0.key)" }.joined(separator: " | ")
                 let p = paths.sorted { $0.value > $1.value }.prefix(5).map { "\($0.value)×\(String(describing: $0.key).replacingOccurrences(of: "Swift.ReferenceWritableKeyPath", with: "KP"))" }.joined(separator: " | ")
                 compatNote("obs-read \(total)/2s 视图: \(k)")
+                for (kind, n) in kinds.sorted(by: { $0.value > $1.value }).prefix(4) {
+                    var rest = Substring(kind)
+                    compatNote("obs-read-kind \(n)")
+                    while !rest.isEmpty { compatNote("  " + rest.prefix(300)); rest = rest.dropFirst(300) }
+                }
                 compatNote("obs-read 属性: \(p)")
             }
             start = now; total = 0; kinds.removeAll(); paths.removeAll()
         }
         total += 1
         paths[keyPath, default: 0] += 1
-        if total % 25 == 0, let input = api.input { kinds[input.kind(of: attribute, limit: 160), default: 0] += 1 }
+        if total % 25 == 0, let input = api.input { kinds[input.kind(of: attribute, limit: 1200), default: 0] += 1 }
     }
 }
 
