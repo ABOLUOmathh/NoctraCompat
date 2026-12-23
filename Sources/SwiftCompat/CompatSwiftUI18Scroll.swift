@@ -724,7 +724,26 @@ public struct CompatSectionCollection: RandomAccessCollection {
 private struct CompatVariadicRoot<Result: View>: _VariadicView_MultiViewRoot {
     let transform: ([CompatSubview]) -> Result
     func body(children: _VariadicView.Children) -> some View {
-        transform(children.map { CompatSubview($0) })
+        compatDebugLog("VariadicRoot children=\(children.count) result=\(Result.self)")
+        return transform(children.map { CompatSubview($0) })
+    }
+}
+
+// 排查用：仅当 App 的 Documents/compat_debug.flag 存在时，把信息追加到 Documents/compat_debug.txt
+let compatDebugEnabled: Bool = {
+    guard let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return false }
+    return FileManager.default.fileExists(atPath: d.appendingPathComponent("compat_debug.flag").path)
+}()
+
+func compatDebugLog(_ msg: @autoclosure () -> String) {
+    guard compatDebugEnabled,
+          let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+    let url = d.appendingPathComponent("compat_debug.txt")
+    let line = (msg().prefix(600) + "\n").data(using: .utf8) ?? Data()
+    if let h = try? FileHandle(forWritingTo: url) {
+        h.seekToEndOfFile(); h.write(line); try? h.close()
+    } else {
+        try? line.write(to: url)
     }
 }
 
@@ -788,7 +807,9 @@ extension Group {
 extension ForEach where Data == CompatForEachSubviewCollection<Content>, ID == CompatSubview.ID, Content: View {
     @_silgen_name("$s7SwiftUI7ForEachV8subviews7contentACyAA0cD17SubviewCollectionVyq0_GAA0G0V2IDVq0_Gqd___q0_AJctcAHRszALRs_AA4ViewR0_AaNRd__lufC")
     public static func _compatInit<V: View>(subviews view: V, content: @escaping (CompatSubview) -> Content) -> ForEach<Data, ID, Content> {
-        ForEach(CompatForEachSubviewCollection<Content>(items: _compatSubviews(of: view)), id: \.id, content: content)
+        let items = _compatSubviews(of: view)
+        compatDebugLog("ForEach(subviews:) view=\(V.self) items=\(items.count)")
+        return ForEach(CompatForEachSubviewCollection<Content>(items: items), id: \.id, content: content)
     }
 }
 
@@ -798,6 +819,7 @@ extension ForEach where Data == CompatForEachSectionCollection<Content>, ID == C
         sections view: V, content: @escaping (CompatSectionConfiguration) -> Content
     ) -> ForEach<Data, ID, Content> {
         let section = CompatSectionConfiguration(id: .init(raw: 0), items: _compatSubviews(of: view))
+        compatDebugLog("ForEach(sections:) view=\(V.self) items=\(section.items.count)")
         return ForEach(CompatForEachSectionCollection<Content>(items: [section]), id: \.id, content: content)
     }
 }
