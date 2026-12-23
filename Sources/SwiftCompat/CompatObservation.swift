@@ -76,20 +76,27 @@ private enum root {
 /// 刷新风暴检测：同一属性 1 秒内变更通知超过 60 次时记录一次（模型类型 + 属性路径），用于定位界面死循环
 private enum CompatChangeStorm {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var window: [AnyKeyPath: (start: TimeInterval, n: Int)] = [:]
+    nonisolated(unsafe) private static var window: [AnyKeyPath: (start: TimeInterval, n: Int, lastPass: TimeInterval)] = [:]
     nonisolated(unsafe) private static var reported = Set<AnyKeyPath>()
 
-    static func count(_ keyPath: AnyKeyPath, _ subject: @autoclosure () -> String) {
+    /// 返回 true 表示这次通知应当放行；风暴期间每 250 毫秒最多放行一次
+    static func count(_ keyPath: AnyKeyPath, _ subject: @autoclosure () -> String) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
-        var w = window[keyPath] ?? (now, 0)
-        if now - w.start > 1 { w = (now, 0) }
+        var w = window[keyPath] ?? (now, 0, 0)
+        if now - w.start > 1 { w = (now, 0, w.lastPass) }
         w.n += 1
+        var pass = true
+        if w.n > 60 {
+            pass = now - w.lastPass >= 0.25
+        }
+        if pass { w.lastPass = now }
         window[keyPath] = w
         let fire = w.n == 60 && !reported.contains(keyPath)
         if fire { reported.insert(keyPath); if window.count > 2048 { window.removeAll() } }
         lock.unlock()
         if fire { compatNote("obs-storm \(subject()) \(keyPath)") }
+        return pass
     }
 }
 
@@ -463,8 +470,22 @@ private final class CompatObservationStorage: @unchecked Sendable {
     func notifyChange(_ keyPath: AnyKeyPath) -> Int {
         lock.lock()
         // 取走即清空：界面重新计算时会再次登记
-        let pending = readers.removeValue(forKey: keyPath)
+        var pending = readers.removeValue(forKey: keyPath)
         lock.unlock()
+        // 界面更新过程中由节点自己写入：不再通知它自己（原生 SwiftUI 同样不会因自我写入重算），避免无限刷新
+        if var set = pending, let api = CompatGraphAPI.shared {
+            let current = api.currentAttribute()
+            if current != CompatGraphAPI.none {
+                let mine = set.filter { api.getWeak($0) == current }
+                if !mine.isEmpty {
+                    set.subtract(mine)
+                    lock.lock()
+                    readers[keyPath, default: []].formUnion(mine)
+                    lock.unlock()
+                    pending = set
+                }
+            }
+        }
         guard let pending = pending, !pending.isEmpty else { return 0 }
         // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行
         DispatchQueue.main.async {
@@ -563,7 +584,7 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
-        CompatChangeStorm.count(keyPath, "\(Subject.self)")
+        guard CompatChangeStorm.count(keyPath, "\(Subject.self)") else { return }
         let n = storage.notifyChange(keyPath)
         CompatObservationTrace.sequence(Subject.self, "change \(type(of: keyPath)) readers=\(n)")
         CompatObservationTrace.log("change \(Subject.self) readers=\(n)")
