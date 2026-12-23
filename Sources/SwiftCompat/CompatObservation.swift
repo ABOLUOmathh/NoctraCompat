@@ -521,9 +521,16 @@ private enum CompatInvalidationBatch {
     nonisolated(unsafe) private static var scheduled = false
     nonisolated(unsafe) private static var noted = Set<AnyKeyPath>()
 
-    static func add(_ weaks: Set<UInt64>) {
+    nonisolated(unsafe) private static var sources: [UInt64: AnyKeyPath] = [:]
+    nonisolated(unsafe) private static var tallyStart: TimeInterval = 0
+    nonisolated(unsafe) private static var tally: [String: Int] = [:]
+    nonisolated(unsafe) private static var tallyTotal = 0
+    nonisolated(unsafe) private static var tallyLogged = 0
+
+    static func add(_ weaks: Set<UInt64>, _ keyPath: AnyKeyPath) {
         lock.lock()
         pending.formUnion(weaks)
+        if tallyLogged < 12 { for w in weaks { sources[w] = keyPath } }
         let schedule = !scheduled
         scheduled = true
         lock.unlock()
@@ -540,14 +547,31 @@ private enum CompatInvalidationBatch {
     private static func flush() {
         lock.lock()
         let batch = pending
+        let from = sources
         pending.removeAll(keepingCapacity: true)
+        sources.removeAll(keepingCapacity: true)
         scheduled = false
         lock.unlock()
         guard let api = CompatGraphAPI.shared else { return }
         var hosts = Set<UnsafeRawPointer>()
+        // 诊断：每 2 秒汇总“哪个属性的变化 → 让哪种视图失效”（失效超过 200 次时记录，最多 12 次）
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - tallyStart > 2 {
+            if tallyTotal > 200, tallyLogged < 12 {
+                tallyLogged += 1
+                let top = tally.sorted { $0.value > $1.value }.prefix(6).map { "\($0.value)×\($0.key)" }.joined(separator: " || ")
+                compatNote("obs-inval \(tallyTotal)/2s " + top)
+            }
+            tallyStart = now; tallyTotal = 0; tally.removeAll()
+        }
         for weak in batch {
             let attribute = api.getWeak(weak)
             guard attribute != CompatGraphAPI.none else { continue }
+            if tallyLogged < 12, let input = api.input {
+                tallyTotal += 1
+                let kp = from[weak].map { String(describing: $0).replacingOccurrences(of: "Swift.ReferenceWritableKeyPath", with: "KP").prefix(110) } ?? "?"
+                tally["\(input.kind(of: attribute, limit: 90)) <- \(kp)", default: 0] += 1
+            }
             CompatInputSwitch.markInputChanged(attribute, weak: weak, api: api)
             api.invalidate(attribute)
             if let host = CompatGraphHosts.host(of: attribute) { hosts.insert(host) }
@@ -615,7 +639,7 @@ private final class CompatObservationStorage: @unchecked Sendable {
         guard let pending = pending, !pending.isEmpty else { return 0 }
         if pending.count > 500 { CompatInvalidationBatch.noteLarge(keyPath, pending.count) }
         // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行；同一轮内的所有通知合并去重
-        CompatInvalidationBatch.add(pending)
+        CompatInvalidationBatch.add(pending, keyPath)
         return pending.count
     }
 }
