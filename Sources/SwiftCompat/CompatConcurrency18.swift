@@ -239,7 +239,8 @@ public func _compatMakeSerialQueue(
 
 /// 把 actor 的任务投递到指定串行队列。由队列持有，与队列同寿命。
 private final class CompatQueueExecutor: SerialExecutor, @unchecked Sendable {
-    unowned let queue: DispatchQueue
+    // 直接保存指针：swift_task_isCurrentExecutor 需要从对象里读出队列（执行器由队列持有，不会悬空）
+    unowned(unsafe) let queue: DispatchQueue
     init(_ queue: DispatchQueue) { self.queue = queue }
 
     func enqueue(_ job: UnownedJob) {
