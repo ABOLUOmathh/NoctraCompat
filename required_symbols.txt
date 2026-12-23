@@ -1383,3 +1383,5 @@ _swift_task_create
 _swift_task_isCurrentExecutor
 _swift_willThrowTypedImpl
 _vImageSepConvolve_ARGB8888
+_$s15_MapKit_SwiftUI0A0VMn
+_$s15_MapKit_SwiftUI0A0VyxG0cD04ViewAAMc

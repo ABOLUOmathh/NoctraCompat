@@ -10,6 +10,21 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    # iOS 17 地图接口（CompatMapKit17.swift）；更长的名字必须排在前面
+    ("NoctraCompat.CompatMapCameraUpdateFrequency", "_MapKit_SwiftUI.MapCameraUpdateFrequency"),
+    ("NoctraCompat.CompatPointOfInterestCategories", "_MapKit_SwiftUI.PointOfInterestCategories"),
+    ("NoctraCompat.CompatMapCameraUpdateContext", "_MapKit_SwiftUI.MapCameraUpdateContext"),
+    ("NoctraCompat.CompatMapCameraPosition", "_MapKit_SwiftUI.MapCameraPosition"),
+    ("NoctraCompat.CompatMapCameraBounds", "_MapKit_SwiftUI.MapCameraBounds"),
+    ("NoctraCompat.CompatTupleMapContent", "_MapKit_SwiftUI.TupleMapContent"),
+    ("NoctraCompat.CompatMapContentView", "_MapKit_SwiftUI.MapContentView"),
+    ("NoctraCompat.CompatUserAnnotation", "_MapKit_SwiftUI.UserAnnotation"),
+    ("NoctraCompat.CompatMapContent", "_MapKit_SwiftUI.MapContent"),
+    ("NoctraCompat.CompatMapPolyline", "_MapKit_SwiftUI.MapPolyline"),
+    ("NoctraCompat.CompatAnnotation", "_MapKit_SwiftUI.Annotation"),
+    ("NoctraCompat.CompatMapCamera", "_MapKit_SwiftUI.MapCamera"),
+    ("NoctraCompat.CompatMapStyle", "_MapKit_SwiftUI.MapStyle"),
+    ("NoctraCompat.CompatMap", "_MapKit_SwiftUI.Map"),
     ("NoctraCompat.CompatASAuthorizationPublicKeyCredentialPRFAssertionInput", "AuthenticationServices.ASAuthorizationPublicKeyCredentialPRFAssertionInput"),
     ("NoctraCompat.CompatASAuthorizationPublicKeyCredentialPRFRegistrationInput", "AuthenticationServices.ASAuthorizationPublicKeyCredentialPRFRegistrationInput"),
     ("NoctraCompat.CompatASAuthorizationPublicKeyCredentialPRFRegistrationOutput", "AuthenticationServices.ASAuthorizationPublicKeyCredentialPRFRegistrationOutput"),
@@ -145,6 +160,13 @@ TYPE_MAP = [
 
 # 方法/标签还原规则
 NAME_FIXUPS = [
+    # 地图接口：扩展归属与遵循所在模块是 _MapKit_SwiftUI（须在通用 SwiftUI 规则之前）
+    ("(extension in NoctraCompat):SwiftUI.View._c_mapStyle", "(extension in _MapKit_SwiftUI):SwiftUI.View.mapStyle"),
+    ("(extension in NoctraCompat):SwiftUI.View._c_onMapCameraChange", "(extension in _MapKit_SwiftUI):SwiftUI.View.onMapCameraChange"),
+    ("(extension in NoctraCompat):SwiftUI.ForEach< where C: _MapKit_SwiftUI.MapContent>", "(extension in _MapKit_SwiftUI):SwiftUI.ForEach< where C: _MapKit_SwiftUI.MapContent>"),
+    (" : _MapKit_SwiftUI.MapContent in NoctraCompat", " : _MapKit_SwiftUI.MapContent in _MapKit_SwiftUI"),
+    ("_MapKit_SwiftUI.MapCameraPosition : Swift.Equatable in NoctraCompat", "_MapKit_SwiftUI.MapCameraPosition : Swift.Equatable in _MapKit_SwiftUI"),
+    ("_MapKit_SwiftUI.Map<A> : SwiftUI.View in NoctraCompat", "_MapKit_SwiftUI.Map<A> : SwiftUI.View in _MapKit_SwiftUI"),
     (": Foundation.AttributedStringKey in NoctraCompat", ": Foundation.AttributedStringKey in Accessibility"),
     ("_c_observableWrappedValue:", "wrappedValue:"),
     ("(extension in NoctraCompat):Swift.Collection.", "(extension in Swift):Swift.Collection."),
