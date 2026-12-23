@@ -198,17 +198,12 @@ internal struct CompatOnChange0Modifier<V: Equatable>: ViewModifier {
 }
 
 extension View {
-    @ViewBuilder
     public func _c_onChange2<V: Equatable>(
         of value: V,
         initial: Bool = false,
         _ action: @escaping (_ oldValue: V, _ newValue: V) -> Void
     ) -> some View {
-        if CompatSwitch.off("onchange") {
-            self
-        } else {
-            self.modifier(CompatOnChange2Modifier(value: value, initial: initial, action: action))
-        }
+        self.modifier(CompatOnChange2Modifier(value: value, initial: initial, action: action))
     }
 
     public func _c_onChange0<V: Equatable>(

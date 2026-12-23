@@ -342,12 +342,9 @@ extension View {
     public func _c_popover<C: View>(
         isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor, @ViewBuilder content: @escaping () -> C
     ) -> some View {
-        // 排查：popoverconst = 保留弹出框但永不显示；popoversheet = 改用 sheet（iPhone 上 16.3 的 popover 本来就以 sheet 呈现）
-        if CompatSwitch.off("popoversheet") {
-            return AnyView(self.sheet(isPresented: isPresented, content: content))
-        }
+        // 排查：popoverconst = 保留弹出框但永不显示（返回类型必须保持不变，App 依赖它）
         let binding = CompatSwitch.off("popoverconst") ? .constant(false) : isPresented
-        return AnyView(self.popover(isPresented: binding, attachmentAnchor: attachmentAnchor, arrowEdge: .top, content: content))
+        return self.popover(isPresented: binding, attachmentAnchor: attachmentAnchor, arrowEdge: .top, content: content)
     }
     public func _c_popover<Item: Identifiable, C: View>(
         item: Binding<Item?>, attachmentAnchor: PopoverAttachmentAnchor, @ViewBuilder content: @escaping (Item) -> C
@@ -393,13 +390,8 @@ extension CompatMatchedTransitionSourceConfiguration {
 }
 
 extension View {
-    @ViewBuilder
     public func _c_toolbarTitleDisplayMode(_ mode: CompatToolbarTitleDisplayMode) -> some View {
-        if CompatSwitch.off("titlemode") {
-            self
-        } else {
-            self.navigationBarTitleDisplayMode(mode.raw == 0 ? .automatic : (mode.raw == 1 ? .large : .inline))
-        }
+        self.navigationBarTitleDisplayMode(mode.raw == 0 ? .automatic : (mode.raw == 1 ? .large : .inline))
     }
     public func _c_toolbar(removing kind: CompatToolbarDefaultItemKind?) -> some View { self }
     public func _c_toolbarVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
