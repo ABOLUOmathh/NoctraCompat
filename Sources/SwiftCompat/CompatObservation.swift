@@ -487,6 +487,33 @@ private enum CompatGraphHosts {
     }
 }
 
+/// 诊断：界面计算中读取可观察属性过于频繁（>600 次/2 秒）时，记录读取最多的视图类型与属性（最多 12 次）
+private enum CompatReadRate {
+    nonisolated(unsafe) private static var start: TimeInterval = 0
+    nonisolated(unsafe) private static var total = 0
+    nonisolated(unsafe) private static var kinds: [String: Int] = [:]
+    nonisolated(unsafe) private static var paths: [AnyKeyPath: Int] = [:]
+    nonisolated(unsafe) private static var logged = 0
+
+    static func read(_ keyPath: AnyKeyPath, _ attribute: UInt32, _ api: CompatGraphAPI) {
+        guard Thread.isMainThread, logged < 12 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - start > 2 {
+            if total > 600 {
+                logged += 1
+                let k = kinds.sorted { $0.value > $1.value }.prefix(5).map { "\($0.value)×\($0.key)" }.joined(separator: " | ")
+                let p = paths.sorted { $0.value > $1.value }.prefix(5).map { "\($0.value)×\(String(describing: $0.key).replacingOccurrences(of: "Swift.ReferenceWritableKeyPath", with: "KP"))" }.joined(separator: " | ")
+                compatNote("obs-read \(total)/2s 视图: \(k)")
+                compatNote("obs-read 属性: \(p)")
+            }
+            start = now; total = 0; kinds.removeAll(); paths.removeAll()
+        }
+        total += 1
+        paths[keyPath, default: 0] += 1
+        if total % 25 == 0, let input = api.input { kinds[input.kind(of: attribute, limit: 160), default: 0] += 1 }
+    }
+}
+
 /// 合并同一轮主线程循环内的界面失效：节点去重，每个宿主视图只请求一次布局
 private enum CompatInvalidationBatch {
     private static let lock = NSLock()
@@ -557,6 +584,7 @@ private final class CompatObservationStorage: @unchecked Sendable {
         let attribute = api.currentAttribute()
         // 不在界面计算过程中读取（普通业务代码）时无需记录
         guard attribute != CompatGraphAPI.none else { return CompatAccessList.current == nil ? "outside" : "tracking" }
+        CompatReadRate.read(keyPath, attribute, api)
         let weak = api.createWeak(attribute)
         lock.lock()
         readers[keyPath, default: []].insert(weak)
