@@ -9,6 +9,25 @@ import Foundation
 
 public protocol CompatObservable {}
 
+// 仅测试版（标识以 local. 开头）记录读取与变更，用于排查界面不刷新
+@_silgen_name("ios16compat_note") private func compatNote(_ text: UnsafePointer<CChar>)
+private enum CompatObservationTrace {
+    static let enabled = CFBundleGetIdentifier(CFBundleGetMainBundle()).map { ($0 as String).hasPrefix("local.") } ?? false
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var seen: [String: Int] = [:]
+
+    static func log(_ text: @autoclosure () -> String) {
+        guard enabled else { return }
+        let line = text()
+        lock.lock()
+        let n = (seen[line] ?? 0) + 1
+        seen[line] = n
+        let total = seen.count
+        lock.unlock()
+        if n == 1 && total < 900 { compatNote("obs " + line) }
+    }
+}
+
 /// 内部可观察变更广播通知名（供需要时驱动 UI 刷新）
 public enum CompatObservationEvents {
     public static let didMutateNotification = Notification.Name("NoctraCompat.ObservationDidMutate")
@@ -124,6 +143,13 @@ private struct CompatGraphInputAPI {
         setIndirect = unsafeBitCast(setSource, to: SetIndirect.self)
     }
 
+    /// 节点的类型名（仅用于记录）
+    func kind(of attribute: UInt32) -> String {
+        guard let type = UnsafeRawPointer(bitPattern: getInfo(attribute).location),
+              let metadata = type.load(as: UnsafeRawPointer?.self) else { return "?" }
+        return String(String(describing: unsafeBitCast(metadata, to: Any.Type.self)).prefix(110))
+    }
+
     /// DynamicBody 节点中保存输入编号的位置；不是 DynamicBody 或结构与预期不符时返回 nil。
     func inputSlot(of attribute: UInt32) -> UnsafeMutablePointer<UInt32>? {
         let info = getInfo(attribute)
@@ -154,7 +180,11 @@ private enum CompatInputSwitch {
     static var cleanupLimit = 512
 
     static func markInputChanged(_ attribute: UInt32, weak: UInt64, api: CompatGraphAPI) {
-        guard let input = api.input, let slot = input.inputSlot(of: attribute) else { return }
+        guard let input = api.input, let slot = input.inputSlot(of: attribute) else {
+            CompatObservationTrace.log("direct \(api.input?.kind(of: attribute) ?? "no-input-api")")
+            return
+        }
+        CompatObservationTrace.log("switch \(input.kind(of: attribute))")
         if let entry = entries[weak], slot.pointee == entry.indirect {
             // 先换到别的位置再换回来：值不变，但下游输入被标记为已变化
             input.setIndirect(entry.indirect, entry.alternate)
@@ -201,23 +231,25 @@ private final class CompatObservationStorage: @unchecked Sendable {
         pending?.forEach { $0.trigger() }
     }
 
-    func recordRead(_ keyPath: AnyKeyPath) {
-        guard let api = CompatGraphAPI.shared else { return }
+    func recordRead(_ keyPath: AnyKeyPath) -> String {
+        guard let api = CompatGraphAPI.shared else { return "no-api" }
         let attribute = api.currentAttribute()
         // 不在界面计算过程中读取（普通业务代码）时无需记录
-        guard attribute != CompatGraphAPI.none else { return }
+        guard attribute != CompatGraphAPI.none else { return CompatAccessList.current == nil ? "outside" : "tracking" }
         let weak = api.createWeak(attribute)
         lock.lock()
         readers[keyPath, default: []].insert(weak)
         lock.unlock()
+        return CompatObservationTrace.enabled ? "node " + (api.input?.kind(of: attribute) ?? "") : "node"
     }
 
-    func notifyChange(_ keyPath: AnyKeyPath) {
+    @discardableResult
+    func notifyChange(_ keyPath: AnyKeyPath) -> Int {
         lock.lock()
         // 取走即清空：界面重新计算时会再次登记
         let pending = readers.removeValue(forKey: keyPath)
         lock.unlock()
-        guard let pending = pending, !pending.isEmpty else { return }
+        guard let pending = pending, !pending.isEmpty else { return 0 }
         // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行
         DispatchQueue.main.async {
             guard let api = CompatGraphAPI.shared else { return }
@@ -228,6 +260,7 @@ private final class CompatObservationStorage: @unchecked Sendable {
                 api.invalidate(attribute)
             }
         }
+        return pending.count
     }
 }
 
@@ -296,7 +329,8 @@ public struct CompatObservationRegistrar: Sendable {
         keyPath: KeyPath<Subject, Member>
     ) {
         CompatAccessList.current?.reads.append((storage, keyPath))
-        storage.recordRead(keyPath)
+        let tracked = storage.recordRead(keyPath)
+        CompatObservationTrace.log("read \(Subject.self) \(tracked) \(Thread.isMainThread ? "main" : "bg")")
     }
 
     public func willSet<Subject: CompatObservable, Member>(
@@ -310,7 +344,8 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
-        storage.notifyChange(keyPath)
+        let n = storage.notifyChange(keyPath)
+        CompatObservationTrace.log("change \(Subject.self) readers=\(n)")
     }
 
     public func withMutation<Subject: CompatObservable, Member, T>(
