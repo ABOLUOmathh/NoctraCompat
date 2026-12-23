@@ -89,14 +89,57 @@ static void *security(const char *name) {
     return dlsym(dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY), name);
 }
 
-static OSStatus report(const char *what, OSStatus r) {
+static void field(CFDictionaryRef q, CFStringRef key, char *out, size_t n) {
+    CFTypeRef v = CFDictionaryGetValue(q, key);
+    out[0] = 0;
+    if (v && CFGetTypeID(v) == CFStringGetTypeID()) CFStringGetCString(v, out, (CFIndex)n, kCFStringEncodingUTF8);
+    else if (v) strlcpy(out, "(data)", n);
+}
+
+// 只记录项目名称与结果码，不记录内容
+static OSStatus report(const char *what, CFDictionaryRef q, OSStatus r) {
     static int count;
-    if (r && r != errSecItemNotFound && r != errSecDuplicateItem && count++ < 20) {
-        char line[80];
-        snprintf(line, sizeof line, "%s -> %d", what, (int)r);
+    if (is_test_build() && count++ < 60) {
+        char line[250], cls[16], svc[70], acc[70], grp[50];
+        field(q, kSecClass, cls, sizeof cls);
+        field(q, kSecAttrService, svc, sizeof svc);
+        field(q, kSecAttrAccount, acc, sizeof acc);
+        field(q, kSecAttrAccessGroup, grp, sizeof grp);
+        snprintf(line, sizeof line, "%s %s svc=%s acc=%s grp=%s -> %d", what, cls, svc, acc, grp, (int)r);
         ios16compat_note(line);
     }
     return r;
+}
+
+// 记录应用抛出的错误类型与位置
+#include <execinfo.h>
+typedef struct { void *box, *value; } BoxPair;
+typedef struct { const char *data; size_t length; } TypeName;
+__attribute__((used, visibility("default")))
+BoxPair swift_allocError(const void *type, const void *witness, void *initial, bool take) {
+    static BoxPair (*real)(const void *, const void *, void *, bool);
+    static TypeName (*name)(const void *, bool);
+    static int count;
+    if (!real) {
+        void *h = dlopen("/usr/lib/swift/libswiftCore.dylib", RTLD_LAZY);
+        name = dlsym(h, "swift_getTypeName");
+        real = dlsym(h, "swift_allocError");
+    }
+    if (is_test_build() && count++ < 80) {
+        void *f[14];
+        int n = backtrace(f, 14);
+        TypeName t = name(type, true);
+        char line[250];
+        int w = snprintf(line, sizeof line, "error %.*s:", (int)(t.length > 90 ? 90 : t.length), t.data);
+        for (int i = 1; i < n && w < (int)sizeof line - 24; i++) {
+            Dl_info d;
+            if (!dladdr(f[i], &d) || !d.dli_fname) continue;
+            const char *b = strrchr(d.dli_fname, '/');
+            w += snprintf(line + w, sizeof line - (size_t)w, " %.7s+%lx", b ? b + 1 : "?", (unsigned long)((char *)f[i] - (char *)d.dli_fbase));
+        }
+        ios16compat_note(line);
+    }
+    return real(type, witness, initial, take);
 }
 
 #define EXPORT __attribute__((used, visibility("default")))
@@ -110,21 +153,21 @@ OSStatus compat_SecItemAdd(CFDictionaryRef q, CFTypeRef *out) {
     CFDictionaryRef m = own_group(q);
     OSStatus r = f(m, out);
     CFRelease(m);
-    return report("SecItemAdd", r);
+    return report("SecItemAdd", q, r);
 }
 OSStatus compat_SecItemCopyMatching(CFDictionaryRef q, CFTypeRef *out) {
     OSStatus (*f)(CFDictionaryRef, CFTypeRef *) = security("SecItemCopyMatching");
     CFDictionaryRef m = own_group(q);
     OSStatus r = f(m, out);
     CFRelease(m);
-    return report("SecItemCopyMatching", r);
+    return report("SecItemCopyMatching", q, r);
 }
 OSStatus compat_SecItemDelete(CFDictionaryRef q) {
     OSStatus (*f)(CFDictionaryRef) = security("SecItemDelete");
     CFDictionaryRef m = own_group(q);
     OSStatus r = f(m);
     CFRelease(m);
-    return report("SecItemDelete", r);
+    return report("SecItemDelete", q, r);
 }
 OSStatus compat_SecItemUpdate(CFDictionaryRef q, CFDictionaryRef a) {
     OSStatus (*f)(CFDictionaryRef, CFDictionaryRef) = security("SecItemUpdate");
@@ -132,7 +175,7 @@ OSStatus compat_SecItemUpdate(CFDictionaryRef q, CFDictionaryRef a) {
     OSStatus r = f(m, n);
     CFRelease(m);
     CFRelease(n);
-    return report("SecItemUpdate", r);
+    return report("SecItemUpdate", q, r);
 }
 
 // 应用组共享目录改到测试版自己的 Library 下
