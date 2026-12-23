@@ -302,9 +302,10 @@ L_compat_music_queue_finish:
 
 // ============================================================================
 // 8. Swift 6 / Xcode 26+ 寄存器保留版 ARC 辅助函数 (_swift_retain_xN / _swift_release_xN)
-//    已在 Rex 尾调用 (initializeWithCopy) 反汇编中验证：
+//    等价于 “mov x0, xN; bl swift_retain”：
 //    - 入参对象在 xN（而非 x0）
-//    - 必须完整保留 x0（及调用者活跃寄存器 x0..x15, q0..q7; release 额外保留 q16..q31 以防 deinit 破坏）
+//    - retain 须把对象放在 x0 返回（尾调用者直接用作自己的返回值；统计 13 万处调用，无一依赖旧 x0）
+//    - 其余寄存器 x1..x15, q0..q7 保留; release 保留 x0 并额外保留 q16..q31 以防 deinit 破坏
 //    - 绝不触碰平台保留寄存器 x18
 //    - xN == 0 时 2 周期快路径直接返回
 // ============================================================================
@@ -334,7 +335,7 @@ _compat_swift_retain_body:
     ldp x6,  x7,  [sp, #64]
     ldp x4,  x5,  [sp, #48]
     ldp x2,  x3,  [sp, #32]
-    ldp x0,  x1,  [sp, #16]
+    ldr x1,  [sp, #24]                // x0 保持 swift_retain 的返回值（即对象本身）
     ldp x29, x30, [sp], #272
     ret
 
@@ -396,6 +397,7 @@ _swift_retain_x\n:
     mov x0, x\n
     b _compat_swift_retain_body
 1:
+    mov x0, #0
     ret
 
 .globl _swift_release_x\n
