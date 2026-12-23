@@ -126,6 +126,7 @@ void *_compat_cuc_wp_storage[16] __asm__("_$s5UIKit33UIContentUnavailableConfigu
 // ============================================================================
 static long compat_ret_long_1(id self, SEL _cmd) { return 1; } // UISceneCaptureStateInactive / UIImageDynamicRangeStandard
 static long compat_ret_long_0(id self, SEL _cmd) { return 0; }
+static long compat_ret_long_minus1(id self, SEL _cmd) { (void)self; (void)_cmd; return -1; }
 static signed char compat_ret_no(id self, SEL _cmd) { return 0; }
 static signed char compat_ret_yes(id self, SEL _cmd) { return 1; }
 static double compat_ret_double_0(id self, SEL _cmd) { return 0.0; }
@@ -683,6 +684,23 @@ static void compat_install_objc_selectors(void) {
     Class edrCls = objc_getClass("CAEDRMetadata");
     if (edrCls) {
         class_addMethod(object_getClass((id)edrCls), sel_registerName("HLGMetadataWithAmbientViewingEnvironment:"), (IMP)compat_edr_hlg_ambient, "@@:@");
+    }
+    // 文本输入控件的 iOS 17/18 设置项：系统没有对应功能，读取返回默认值，设置不生效
+    const char *textClasses[] = {"UITextView", "UITextField"};
+    for (int i = 0; i < 2; i++) {
+        Class c = objc_getClass(textClasses[i]);
+        if (!c) continue;
+        class_addMethod(c, sel_registerName("writingToolsBehavior"), (IMP)compat_ret_long_minus1, "q@:");
+        class_addMethod(c, sel_registerName("setWritingToolsBehavior:"), (IMP)compat_noop_long, "v@:q");
+        class_addMethod(c, sel_registerName("allowedWritingToolsResultOptions"), (IMP)compat_ret_long_0, "Q@:");
+        class_addMethod(c, sel_registerName("setAllowedWritingToolsResultOptions:"), (IMP)compat_noop_long, "v@:Q");
+        class_addMethod(c, sel_registerName("isWritingToolsActive"), (IMP)compat_ret_no, "c@:");
+        class_addMethod(c, sel_registerName("inlinePredictionType"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(c, sel_registerName("setInlinePredictionType:"), (IMP)compat_noop_long, "v@:q");
+        class_addMethod(c, sel_registerName("mathExpressionCompletionType"), (IMP)compat_ret_long_0, "q@:");
+        class_addMethod(c, sel_registerName("setMathExpressionCompletionType:"), (IMP)compat_noop_long, "v@:q");
+        class_addMethod(c, sel_registerName("supportsAdaptiveImageGlyph"), (IMP)compat_ret_no, "c@:");
+        class_addMethod(c, sel_registerName("setSupportsAdaptiveImageGlyph:"), (IMP)compat_noop_bool, "v@:c");
     }
     Class wsCls = objc_getClass("UIWindowScene");
     if (wsCls) {

@@ -1,3 +1,4 @@
+#include <mach-o/dyld.h>
 #include <pthread.h>
 // 调试用：异步任务跳到无效地址时，把任务与上下文链写入兼容库日志。正式版不编入。
 #include <dlfcn.h>
@@ -235,4 +236,29 @@ __attribute__((constructor)) static void install_test_only(void) {
     if (m) method_setImplementation(m, (IMP)group_container);
     for (int t = 8; t <= 40; t += 16)
         dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, t * NSEC_PER_SEC), dispatch_get_main_queue(), 0, dump_ui);
+}
+
+// 仅测试版：列出应用引用、但系统选择器表中没有的方法名（再由电脑端去掉应用自己实现的）
+#include <mach-o/getsect.h>
+__attribute__((constructor(200))) static void list_missing_selectors(void) {
+    if (!is_test_build()) return;
+    const char *(*known)(const char *) = dlsym(RTLD_DEFAULT, "_dyld_get_objc_selector");
+    const char *home = getenv("HOME");
+    char path[600];
+    if (!known || !home) { ios16compat_note("selector table lookup unavailable"); return; }
+    snprintf(path, sizeof path, "%s/Documents/missing_sels.txt", home);
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    const char *segments[] = {"__DATA", "__DATA_CONST", "__DATA_DIRTY"};
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (!name || !strstr(name, "/ChatGPT.app/") || strstr(name, "iOS16Compat")) continue;
+        for (int s = 0; s < 3; s++) {
+            unsigned long size = 0;
+            const char *const *refs = (const char *const *)getsectiondata((const struct mach_header_64 *)_dyld_get_image_header(i), segments[s], "__objc_selrefs", &size);
+            for (unsigned long k = 0; refs && k < size / 8; k++)
+                if (refs[k] && !known(refs[k])) fprintf(f, "%s %s\n", strrchr(name, '/') + 1, refs[k]);
+        }
+    }
+    fclose(f);
 }
