@@ -223,8 +223,14 @@ public struct SzHashBox: Hashable { var w: CGFloat; var h: CGFloat }
 public struct PtHashBox: Hashable { var x: CGFloat; var y: CGFloat }
 public struct CscCmpBox: Comparable {
     var raw: UIContentSizeCategory
+    /// 系统字号档位从小到大；未指定的排在最前
+    static let order: [UIContentSizeCategory] = [
+        .unspecified, .extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge,
+        .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge,
+        .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge,
+    ]
     public static func < (a: CscCmpBox, b: CscCmpBox) -> Bool {
-        UIContentSizeCategoryCompareToCategory(a.raw, b.raw) == .orderedAscending
+        (order.firstIndex(of: a.raw) ?? 0) < (order.firstIndex(of: b.raw) ?? 0)
     }
 }
 
