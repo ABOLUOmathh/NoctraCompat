@@ -32,6 +32,22 @@ public struct CompatAppTransaction {
     }
 }
 
+// Transaction.environment（iOS 16.0）：iOS 15 上从交易 JSON 的 "environment" 字段读取（Production/Sandbox/Xcode），
+// 读不到按正式环境处理（Rex 1.3.1 用它区分测试/正式购买环境）
+extension Transaction {
+    public var _c_environment: CompatAppStore.Environment {
+        if let obj = try? JSONSerialization.jsonObject(with: jsonRepresentation) as? [String: Any],
+           let env = obj["environment"] as? String {
+            switch env.lowercased() {
+            case "sandbox": return .sandbox
+            case "xcode": return .xcode
+            default: return .production
+            }
+        }
+        return .production
+    }
+}
+
 extension Product {
     public var _c_priceFormatStyle: Decimal.FormatStyle.Currency {
         Decimal.FormatStyle.Currency(code: Locale.current.currencyCode ?? "USD")
