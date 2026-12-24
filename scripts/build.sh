@@ -49,6 +49,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatTabs18.swift"
   "$ROOT/Sources/SwiftCompat/CompatServices18.swift"
   "$ROOT/Sources/SwiftCompat/CompatMapKit17.swift"
+  "$ROOT/Sources/SwiftCompat/CompatCharts17.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
@@ -107,6 +108,7 @@ xcrun --sdk iphoneos swiftc \
   -framework Vision \
   -framework MusicKit \
   -framework WidgetKit \
+  -framework Charts \
   -framework AppIntents
 
 echo "==> [5/5] 完整性自检 (校验全量目标符号 + 动态库依赖 + @frozen SDK 核查)"

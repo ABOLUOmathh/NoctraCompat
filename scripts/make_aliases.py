@@ -10,6 +10,10 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    # iOS 17/18 Swift Charts（CompatCharts17.swift）
+    ("NoctraCompat.CompatAnnotationOverflowResolution", "Charts.AnnotationOverflowResolution"),
+    ("NoctraCompat.CompatBuilderTuple", "Charts.BuilderTuple"),
+    ("NoctraCompat.CompatSectorMark", "Charts.SectorMark"),
     # iOS 17 地图接口（CompatMapKit17.swift）；更长的名字必须排在前面
     ("NoctraCompat.CompatMapCameraUpdateFrequency", "_MapKit_SwiftUI.MapCameraUpdateFrequency"),
     ("NoctraCompat.CompatPointOfInterestCategories", "_MapKit_SwiftUI.PointOfInterestCategories"),
@@ -160,6 +164,10 @@ TYPE_MAP = [
 
 # 方法/标签还原规则
 NAME_FIXUPS = [
+    # Swift Charts：ChartProxy 的新成员属于类型本身；ChartContent 扩展方法与 SectorMark 一致性归 Charts
+    ("(extension in NoctraCompat):Charts.ChartProxy.", "Charts.ChartProxy."),
+    ("(extension in NoctraCompat):Charts.ChartContent.", "(extension in Charts):Charts.ChartContent."),
+    (" : Charts.ChartContent in NoctraCompat", " : Charts.ChartContent in Charts"),
     # 地图接口：扩展归属与遵循所在模块是 _MapKit_SwiftUI（须在通用 SwiftUI 规则之前）
     ("(extension in NoctraCompat):_MapKit_SwiftUI.MapContent.", "(extension in _MapKit_SwiftUI):_MapKit_SwiftUI.MapContent."),
     ("(extension in NoctraCompat):SwiftUI.View._c_mapStyle", "(extension in _MapKit_SwiftUI):SwiftUI.View.mapStyle"),
@@ -208,6 +216,18 @@ NAME_FIXUPS = [
     ("(extension in NoctraCompat):_Concurrency.", "(extension in _Concurrency):_Concurrency."),
     (" in NoctraCompat", " in SwiftUI"),
 ]
+
+
+# 无法靠文本替换对上的少数符号：目标符号的 demangle 名 -> 兼容库里对应符号的 demangle 名（逐字）。
+# iOS 17 Charts.BuilderTuple 用参数包，兼容库用单参数 CompatBuilderTuple<T>（T 为元组，打包时把类型名里的参数包改写成元组）。
+EXPLICIT_PAIRS = {
+    "protocol conformance descriptor for <each A where A: Charts.ChartContent> Charts.BuilderTuple<Pack{repeat A}> : Charts.ChartContent in Charts":
+        "protocol conformance descriptor for NoctraCompat.CompatBuilderTuple<A> : Charts.ChartContent in NoctraCompat",
+    "protocol conformance descriptor for <each A where A: Charts.AxisContent> Charts.BuilderTuple<Pack{repeat A}> : Charts.AxisContent in Charts":
+        "protocol conformance descriptor for NoctraCompat.CompatBuilderTuple<A> : Charts.AxisContent in NoctraCompat",
+    "protocol conformance descriptor for <each A where A: Charts.AxisMark> Charts.BuilderTuple<Pack{repeat A}> : Charts.AxisMark in Charts":
+        "protocol conformance descriptor for NoctraCompat.CompatBuilderTuple<A> : Charts.AxisMark in NoctraCompat",
+}
 
 
 def batch_demangle(syms):
@@ -392,6 +412,7 @@ def main():
         l = canonical_loose(dem)
         loose_index.setdefault(l, []).append(sym)
 
+    explicit_index = {dem: sym for sym, dem in dem_swift.items() if dem in EXPLICIT_PAIRS.values()}
     aliases = []
     matched_exact = []
     matched_loose = []
@@ -403,7 +424,10 @@ def main():
         tloose = canonical_loose(tdem)
 
         src = None
-        if tnorm in exact_index:
+        if tdem in EXPLICIT_PAIRS and EXPLICIT_PAIRS[tdem] in explicit_index:
+            src = explicit_index[EXPLICIT_PAIRS[tdem]]
+            matched_exact.append((tgt, src, tdem))
+        elif tnorm in exact_index:
             src = exact_index[tnorm][0]
             matched_exact.append((tgt, src, tdem))
         elif tloose in loose_index:
