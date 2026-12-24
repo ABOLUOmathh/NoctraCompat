@@ -34,6 +34,13 @@ jobs:
           echo "接口文件: $F"
           grep -nE "struct (TupleMapContent|MapContentView|Annotation|UserAnnotation|MapPolyline|MapCameraPosition|MapCameraBounds|MapCamera|MapCameraUpdateContext|MapStyle|PointOfInterestCategories)\\b|protocol MapContent|MapContentBuilder|buildBlock|buildExpression|_MapContentInputs|_makeMapContent|public var value|init\\(" "$F" | head -260 || true
 
+      - name: Show Charts builder declarations (reference for BuilderTuple compat)
+        continue-on-error: true
+        run: |
+          F=$(find "$(xcrun --sdk iphoneos --show-sdk-path)/System/Library/Frameworks/Charts.framework" -name "arm64e-apple-ios.swiftinterface" | head -1)
+          echo "接口文件: $F"
+          grep -nE -A6 "struct BuilderTuple|struct BuilderPair|buildPartialBlock|buildBlock<|extension Charts.BuilderTuple|struct AnyChartContent|struct AnyAxisContent|struct AnyAxisMark" "$F" | head -300 || true
+
       - name: Build libiOS16Compat.dylib
         run: |
           chmod +x scripts/build.sh
