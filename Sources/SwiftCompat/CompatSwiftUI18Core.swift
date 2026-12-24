@@ -156,7 +156,10 @@ public struct Compat_ValueTransactionModifier<Value: Equatable>: ViewModifier {
         self.value = value
         self.transform = transform
     }
-    public func body(content: Content) -> some View { content.transaction(transform) }
+    @ViewBuilder
+    public func body(content: Content) -> some View {
+        if CompatABSwitch.valueTransaction { content } else { content.transaction(transform) }
+    }
 }
 
 extension View {
@@ -549,7 +552,15 @@ public struct CompatSafeAreaPaddingModifier: ViewModifier {
         self.edges = edges
         self.insets = insets
     }
+    @ViewBuilder
     public func body(content: Content) -> some View {
+        if CompatABSwitch.contentMargins {
+            content
+        } else {
+            padded(content)
+        }
+    }
+    private func padded(_ content: Content) -> some View {
         let i = insets ?? EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
         return content
             .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: edges.contains(.top) ? i.top : 0) }

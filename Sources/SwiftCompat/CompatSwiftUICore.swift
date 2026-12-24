@@ -881,6 +881,27 @@ extension Section {
 
 /// 排查开关：App 的 Documents/compat_off_<名称>.flag 存在时关闭对应兼容实现（首次查询后缓存，重启 App 生效）
 /// 注意：开关只能改变参数，不能改变兼容函数的返回类型（App 依赖原类型，改了会闪退）
+/// 排查用的 A/B 开关：应用文稿目录下存在 compat_off_<名字>.flag 时关闭对应的兼容替代（启动后只读一次）。
+/// 默认全部关闭开关，即保持原有行为。
+enum CompatABSwitch {
+    /// contentMargins 的 safeAreaInset 模拟
+    static let contentMargins = CompatSwitch.off("cmargins")
+    /// transaction(value:) 的事务改写
+    static let valueTransaction = CompatSwitch.off("valuetxn")
+    /// onScrollGeometryChange 的滚动探测视图
+    static let scrollGeometry = CompatSwitch.off("scrollgeo")
+    /// onScrollPhaseChange 的滚动探测视图
+    static let scrollPhase = CompatSwitch.off("scrollphase")
+    /// scrollPosition 的滚动定位
+    static let scrollPosition = CompatSwitch.off("scrollpos")
+    /// defaultScrollAnchor 的探测视图
+    static let defaultAnchor = CompatSwitch.off("defanchor")
+    /// onGeometryChange 的 GeometryReader
+    static let geometryChange = CompatSwitch.off("geochange")
+    /// 恢复滚动探测视图参与命中测试的旧行为
+    static let probeHitTesting = CompatSwitch.off("probehit")
+}
+
 enum CompatSwitch {
     nonisolated(unsafe) private static var cache: [String: Bool] = [:]
     private static let lock = NSLock()

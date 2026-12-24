@@ -152,6 +152,19 @@ final class CompatScrollProbeView: UIView {
     }
 }
 
+extension View {
+    /// 滚动探测视图只用来读取 UIScrollView 状态，不应参与点击判断：默认不接受命中测试
+    /// （文稿目录有 compat_off_probehit.flag 时恢复旧行为，用于对比）
+    @ViewBuilder
+    func compatProbeBackground(_ probe: CompatScrollProbe) -> some View {
+        if CompatABSwitch.probeHitTesting {
+            background(probe)
+        } else {
+            background(probe.allowsHitTesting(false))
+        }
+    }
+}
+
 struct CompatScrollProbe: UIViewRepresentable {
     var update: ((CompatScrollProbeView) -> Void)?
     var onChange: (UIScrollView) -> Void
@@ -179,8 +192,12 @@ private struct CompatScrollGeometryModifier<T: Equatable>: ViewModifier {
     let action: (T, T) -> Void
     @State private var box = CompatScrollGeometryBox<T>()
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content.background(CompatScrollProbe { s in
+        if CompatABSwitch.scrollGeometry { content } else { probed(content) }
+    }
+    private func probed(_ content: Content) -> some View {
+        content.compatProbeBackground(CompatScrollProbe { s in
             let box = box
             guard !box.pending else { return }
             box.pending = true
@@ -225,8 +242,12 @@ private struct CompatScrollPhaseModifier: ViewModifier {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: item)
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content.background(CompatScrollProbe { s in
+        if CompatABSwitch.scrollPhase { content } else { probed(content) }
+    }
+    private func probed(_ content: Content) -> some View {
+        content.compatProbeBackground(CompatScrollProbe { s in
             let box = box
             guard let last = box.lastOffset else { box.lastOffset = s.contentOffset; return }
             guard last != s.contentOffset else { return }
@@ -270,9 +291,13 @@ private struct CompatScrollPositionModifier: ViewModifier {
         s.setContentOffset(o, animated: animated)
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if CompatABSwitch.scrollPosition { content } else { positioned(content) }
+    }
+    private func positioned(_ content: Content) -> some View {
         ScrollViewReader { proxy in
-            content.background(CompatScrollProbe(update: { v in
+            content.compatProbeBackground(CompatScrollProbe(update: { v in
                 let p = position
                 DispatchQueue.main.async { if let s = v.scrollView { apply(s, p, proxy, animated: true) } }
             }, onChange: { s in
@@ -297,8 +322,12 @@ struct CompatDefaultAnchorModifier: ViewModifier {
     let follow: Bool
     @State private var box = CompatAnchorBox()
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content.background(CompatScrollProbe { s in
+        if CompatABSwitch.defaultAnchor { content } else { anchored(content) }
+    }
+    private func anchored(_ content: Content) -> some View {
+        content.compatProbeBackground(CompatScrollProbe { s in
             guard let anchor, anchor.y > 0 || anchor.x > 0 else { return }
             let box = box
             guard s.contentSize.height > 0, s.bounds.height > 0 else { return }
@@ -403,8 +432,13 @@ extension View {
         for type: T.Type, of transform: @escaping (GeometryProxy) -> T,
         action: @escaping (_ oldValue: T, _ newValue: T) -> Void
     ) -> some View {
-        self.background(GeometryReader { proxy in
-            Color.clear.modifier(CompatOnChange2Modifier(value: transform(proxy), initial: true, action: action))
+        self.background(Group {
+            if !CompatABSwitch.geometryChange {
+                GeometryReader { proxy in
+                    Color.clear.modifier(CompatOnChange2Modifier(value: transform(proxy), initial: true, action: action))
+                }
+                .allowsHitTesting(false)
+            }
         })
     }
 }
