@@ -25,6 +25,7 @@ private final class CompatTapTracker {
     var startTime: TimeInterval = 0
     var swiftUIFailed = false
     var recognized = false
+    var tracking = false   // 从按下到延迟检查结束，期间记录识别器状态
     var notes = 0
 }
 
@@ -48,19 +49,19 @@ private func compatNearestHostingView(_ v: UIView?) -> UIView? {
     return nil
 }
 
-/// 记录本次触摸过程中：所在页面的 SwiftUI 识别器是否失败、是否有任何识别器开始/识别
-private func compatTapObserve(_ touch: UITouch) {
+/// 识别器状态变化（替换 -[UIGestureRecognizer setState:]）：只在跟踪中的单指触摸期间记录。
+/// 不能在事件前后轮询 touch.gestureRecognizers：UIKit 会把已失败的识别器从触摸上摘掉，轮询永远看不到“失败”。
+private var compatOrigSetState: IMP?
+private func compatTapStateChanged(_ g: UIGestureRecognizer, _ state: Int) {
     let t = compatTapTracker
-    guard let grs = touch.gestureRecognizers else { return }
-    for g in grs {
-        switch g.state {
-        case .began, .changed, .ended:
-            t.recognized = true
-        case .failed:
-            if compatIsSwiftUIRecognizer(g), let host = t.host, g.view === host { t.swiftUIFailed = true }
-        default:
-            break
-        }
+    guard t.tracking else { return }
+    switch state {
+    case UIGestureRecognizer.State.began.rawValue, UIGestureRecognizer.State.ended.rawValue:
+        t.recognized = true
+    case UIGestureRecognizer.State.failed.rawValue:
+        if compatIsSwiftUIRecognizer(g) { t.swiftUIFailed = true }
+    default:
+        break
     }
 }
 
@@ -103,7 +104,7 @@ private func compatFindButton(in root: NSObject, at p: CGPoint) -> NSObject? {
 
 private func compatTapFallbackFire(host: UIView, window: UIWindow, point: CGPoint) {
     let screenPoint = window.convert(point, to: nil)
-    guard let el = compatFindButton(in: host, at: screenPoint) else { return }
+    guard let el = compatFindButton(in: host, at: screenPoint) ?? compatFindButton(in: window, at: screenPoint) else { return }
     let ok = el.accessibilityActivate()
     let t = compatTapTracker
     if t.notes < 20 {
@@ -119,6 +120,7 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
     let t = compatTapTracker
     guard touches.count == 1, let touch = touches.first else {
         t.touch = nil
+        t.tracking = false
         return
     }
     switch touch.phase {
@@ -129,30 +131,26 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
             t.startTime = touch.timestamp
             t.swiftUIFailed = false
             t.recognized = false
+            t.tracking = true
             t.host = compatNearestHostingView(touch.view)
-        } else if t.touch === touch {
-            compatTapObserve(touch)
         }
-    case .moved, .stationary:
-        if !before, t.touch === touch { compatTapObserve(touch) }
     case .ended:
-        guard t.touch === touch else { return }
-        if before {
-            compatTapObserve(touch)
-            return
-        }
-        compatTapObserve(touch)  // 轻点类识别器在抬起时才识别，抬起处理后再看一次
+        guard t.touch === touch, !before else { return }
         t.touch = nil
         let p = touch.location(in: window)
         let moved = hypot(p.x - t.start.x, p.y - t.start.y)
         let duration = touch.timestamp - t.startTime
-        guard t.swiftUIFailed, !t.recognized, moved < 10, duration < 0.6, let host = t.host else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak host, weak window] in
-            guard let host, let window, host.window === window else { return }
+        guard moved < 10, duration < 0.6, let host = t.host else { t.tracking = false; return }
+        // SwiftUI 识别器可能在抬起事件处理完后才判定失败，延迟一点再看
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak host, weak window] in
+            let t = compatTapTracker
+            guard t.tracking, t.touch == nil else { return }  // 期间已开始新的触摸
+            t.tracking = false
+            guard t.swiftUIFailed, !t.recognized, let host, let window, host.window === window else { return }
             compatTapFallbackFire(host: host, window: window, point: p)
         }
     case .cancelled:
-        if t.touch === touch { t.touch = nil }
+        if t.touch === touch { t.touch = nil; t.tracking = false }
     default:
         break
     }
@@ -170,4 +168,13 @@ public func ios16compat_install_tap_fallback() {
         compatTapHandle(window, event, before: false)
     }
     compatOrigSendEvent = method_setImplementation(m, imp_implementationWithBlock(block))
+
+    let stateSel = NSSelectorFromString("setState:")
+    guard compatOrigSetState == nil, let ms = class_getInstanceMethod(UIGestureRecognizer.self, stateSel) else { return }
+    typealias SetState = @convention(c) (UIGestureRecognizer, Selector, Int) -> Void
+    let stateBlock: @convention(block) (UIGestureRecognizer, Int) -> Void = { g, state in
+        if let imp = compatOrigSetState { unsafeBitCast(imp, to: SetState.self)(g, stateSel, state) }
+        compatTapStateChanged(g, state)
+    }
+    compatOrigSetState = method_setImplementation(ms, imp_implementationWithBlock(stateBlock))
 }
