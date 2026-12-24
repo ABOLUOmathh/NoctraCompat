@@ -859,8 +859,16 @@ private struct CompatGestureHost<R: CompatUIGestureRecognizerRepresentable>: UIV
 }
 
 extension View {
+    /// 锚点视图只负责把识别器挂到上级视图，本身不参与 SwiftUI 命中判定：
+    /// 否则这块铺满页面的 UIKit 背景会作为平台视图响应者参与点击竞争（图像页标签栏点击被它接走）。
+    /// 文稿目录有 compat_off_gestanchorhit.flag 时恢复旧行为（A/B 用）。
+    @ViewBuilder
     public func _c_gesture<R: CompatUIGestureRecognizerRepresentable>(_ representable: R) -> some View {
-        self.background(CompatGestureHost(gesture: representable))
+        if CompatSwitch.off("gestanchorhit") {
+            self.background(CompatGestureHost(gesture: representable))
+        } else {
+            self.background(CompatGestureHost(gesture: representable).allowsHitTesting(false))
+        }
     }
 }
 
