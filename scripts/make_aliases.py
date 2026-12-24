@@ -12,8 +12,8 @@ from pathlib import Path
 TYPE_MAP = [
     # SenPlayer：iOS 18 TranslationError 结构体；iOS 17 Core Data 分阶段迁移（Swift 扩展构造器归属 CoreData）
     ("NoctraCompat.CompatTranslationErrorStruct", "Translation.TranslationError"),
-    ("NoctraCompat.CompatNSCustomMigrationStage.__allocating_init(migratingFrom", "(extension in CoreData):__C.NSCustomMigrationStage.__allocating_init(migratingFrom"),
-    ("NoctraCompat.CompatNSStagedMigrationManager.__allocating_init(", "(extension in CoreData):__C.NSStagedMigrationManager.__allocating_init("),
+    ("NoctraCompat.CompatNSCustomMigrationStage.__allocating_init(migratingFrom", "(extension in CoreData):__C.NSCustomMigrationStage.init(migratingFrom"),
+    ("NoctraCompat.CompatNSStagedMigrationManager.__allocating_init([", "(extension in CoreData):__C.NSStagedMigrationManager.init(["),
     ("NoctraCompat.CompatNSManagedObjectModelReference", "__C.NSManagedObjectModelReference"),
     ("NoctraCompat.CompatNSCustomMigrationStage", "__C.NSCustomMigrationStage"),
     ("NoctraCompat.CompatNSStagedMigrationManager", "__C.NSStagedMigrationManager"),
