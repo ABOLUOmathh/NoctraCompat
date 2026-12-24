@@ -10,6 +10,13 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    # SenPlayer：iOS 17 Core Data 分阶段迁移（Swift 扩展构造器归属 CoreData）
+    ("NoctraCompat.CompatNSCustomMigrationStage.__allocating_init(migratingFrom", "(extension in CoreData):__C.NSCustomMigrationStage.__allocating_init(migratingFrom"),
+    ("NoctraCompat.CompatNSStagedMigrationManager.__allocating_init(", "(extension in CoreData):__C.NSStagedMigrationManager.__allocating_init("),
+    ("NoctraCompat.CompatNSManagedObjectModelReference", "__C.NSManagedObjectModelReference"),
+    ("NoctraCompat.CompatNSCustomMigrationStage", "__C.NSCustomMigrationStage"),
+    ("NoctraCompat.CompatNSStagedMigrationManager", "__C.NSStagedMigrationManager"),
+    ("NoctraCompat.CompatNSMigrationStage", "__C.NSMigrationStage"),
     ("CompatUnitsFormatStyle", "UnitsFormatStyle"),
     ("UnitsFormatStyle.CompatUnitWidth", "UnitsFormatStyle.UnitWidth"),
     ("UnitsFormatStyle.CompatUnit", "UnitsFormatStyle.Unit"),

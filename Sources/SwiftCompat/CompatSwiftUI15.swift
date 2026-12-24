@@ -924,3 +924,8 @@ extension CompatConditionalToolbarContent: ToolbarContent where First: ToolbarCo
             content: real[\_ConditionalContent<First, Second>.compatToolbarItem], inputs: inputs, resolved: &resolved)
     }
 }
+
+// SenPlayer：iOS 17 悬停效果开关（iPhone 上无效果）
+extension View {
+    public func _c_hoverEffectDisabled(_ disabled: Bool = true) -> some View { self }
+}

@@ -2,7 +2,7 @@ name: Build libiOS15Compat.dylib (arm64 iOS 15.0+)
 
 on:
   push:
-    branches: [ ios15 ]
+    branches: [ senplayer15 ]
     paths-ignore:
       - 'README.md'
       - '.gitignore'
@@ -12,11 +12,11 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-ios15-compat
+  group: build-senplayer15-compat
   cancel-in-progress: true
 
 jobs:
-  build-ios15-compat:
+  build-senplayer15-compat:
     runs-on: macos-15-intel
     steps:
       - name: Checkout repository
@@ -37,7 +37,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: libiOS15Compat-ios15-arm64
+          name: libiOS15Compat-senplayer15-arm64
           path: |
             build/libiOS15Compat.dylib
             build/alias_report.txt
@@ -45,19 +45,19 @@ jobs:
             build.log
           retention-days: 30
 
-      - name: Publish outputs to latest-build-ios15 pre-release
+      - name: Publish outputs to latest-build-senplayer15 pre-release
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete latest-build-ios15 --yes || true
-          git push origin :refs/tags/latest-build-ios15 || true
+          gh release delete latest-build-senplayer15 --yes || true
+          git push origin :refs/tags/latest-build-senplayer15 || true
           FILES=()
           for f in build.log build/alias_report.txt build/aliases.txt build/libiOS15Compat.dylib; do
             [ -f "$f" ] && FILES+=("$f")
           done
           if [ "${#FILES[@]}" -gt 0 ]; then
-            gh release create latest-build-ios15 "${FILES[@]}" \
+            gh release create latest-build-senplayer15 "${FILES[@]}" \
               --target "${{ github.sha }}" \
               --prerelease \
               --title "Latest iOS 15 Build (#${{ github.run_number }})" \
