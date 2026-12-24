@@ -104,7 +104,8 @@ private func compatFindButton(in root: NSObject, at p: CGPoint) -> NSObject? {
 
 private func compatTapFallbackFire(host: UIView, window: UIWindow, point: CGPoint) {
     let screenPoint = window.convert(point, to: nil)
-    guard let el = compatFindButton(in: host, at: screenPoint) ?? compatFindButton(in: window, at: screenPoint) else { return }
+    // 只在触点所属的宿主视图里找：搜整个窗口会找到被模态页遮住的下层按钮（实测误找到详情页背后的卡片）
+    guard let el = compatFindButton(in: host, at: screenPoint) else { return }
     let ok = el.accessibilityActivate()
     let t = compatTapTracker
     if t.notes < 20 {
