@@ -36,7 +36,7 @@ static void compat_log_file(const char *line) {
     const char *home = getenv("HOME");
     if (!home) return;
     char path[1024];
-    snprintf(path, sizeof path, "%s/Documents/iOS16Compat.log", home);
+    snprintf(path, sizeof path, "%s/Library/Caches/iOS16Compat.log", home);  // SenPlayer 会把 Documents 里的文件列给用户，日志放缓存目录
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd < 0) {
         snprintf(path, sizeof path, "%s/tmp/iOS16Compat.log", home);

@@ -74,16 +74,38 @@ private enum root {
     }
 }
 
+struct CompatStormKey: Hashable {
+    let object: ObjectIdentifier
+    let keyPath: AnyKeyPath
+}
+
 /// 刷新风暴检测：同一属性 1 秒内变更通知超过 60 次时记录一次（模型类型 + 属性路径），用于定位界面死循环
 private enum CompatChangeStorm {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var window: [AnyKeyPath: (start: TimeInterval, n: Int, lastPass: TimeInterval)] = [:]
+    /// SenPlayer：按“对象 + 属性”分别计数（列表里许多行各自更新同一属性不算风暴）
+    nonisolated(unsafe) private static var window: [AnyHashable: (start: TimeInterval, n: Int, lastPass: TimeInterval)] = [:]
+    nonisolated(unsafe) private static var trailing = Set<AnyHashable>()
+
+    /// 被限流的变更：0.26 秒后补发一次，保证界面最终显示最新值（同一对象同一属性只排一个）
+    static func scheduleTrailing(_ key: AnyHashable, _ action: @escaping () -> Void) {
+        lock.lock()
+        let first = trailing.insert(key).inserted
+        lock.unlock()
+        guard first else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+            lock.lock()
+            trailing.remove(key)
+            window[key]?.lastPass = ProcessInfo.processInfo.systemUptime
+            lock.unlock()
+            action()
+        }
+    }
     nonisolated(unsafe) private static var reported = Set<AnyKeyPath>()
     nonisolated(unsafe) private static var tally: [AnyKeyPath: Int] = [:]
     nonisolated(unsafe) private static var tallyStart: TimeInterval = 0
 
     /// 返回 true 表示这次通知应当放行；风暴期间每 250 毫秒最多放行一次
-    static func count(_ keyPath: AnyKeyPath, _ subject: @autoclosure () -> String) -> Bool {
+    static func count(_ key: AnyHashable, _ keyPath: AnyKeyPath, _ subject: @autoclosure () -> String) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
         // 诊断：每 3 秒汇总一次各属性的变更次数（总数较多时才记录）
@@ -97,7 +119,7 @@ private enum CompatChangeStorm {
             tally.removeAll(keepingCapacity: true)
             tallyStart = now
         }
-        var w = window[keyPath] ?? (now, 0, 0)
+        var w = window[key] ?? (now, 0, 0)
         if now - w.start > 1 { w = (now, 0, w.lastPass) }
         w.n += 1
         var pass = true
@@ -105,7 +127,8 @@ private enum CompatChangeStorm {
             pass = now - w.lastPass >= 0.25
         }
         if pass { w.lastPass = now }
-        window[keyPath] = w
+        window[key] = w
+        if window.count > 4096 { window = window.filter { now - $0.value.start < 2 } }
         let fire = w.n == 60 && !reported.contains(keyPath)
         if fire { reported.insert(keyPath); if window.count > 2048 { window.removeAll() } }
         lock.unlock()
@@ -731,7 +754,12 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
-        guard CompatChangeStorm.count(keyPath, "\(Subject.self)") else { return }
+        let stormKey = CompatStormKey(object: ObjectIdentifier(storage), keyPath: keyPath)
+        guard CompatChangeStorm.count(stormKey, keyPath, "\(Subject.self)") else {
+            let storage = self.storage
+            CompatChangeStorm.scheduleTrailing(stormKey) { _ = storage.notifyChange(keyPath) }
+            return
+        }
         let n = storage.notifyChange(keyPath)
         CompatObservationTrace.sequence(Subject.self, "change \(type(of: keyPath)) readers=\(n)")
         CompatObservationTrace.log("change \(Subject.self) readers=\(n)")
