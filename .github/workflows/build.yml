@@ -41,6 +41,14 @@ jobs:
           echo "接口文件: $F"
           grep -nE -A6 "struct BuilderTuple|struct BuilderPair|buildPartialBlock|buildBlock<|extension Charts.BuilderTuple|struct AnyChartContent|struct AnyAxisContent|struct AnyAxisMark" "$F" | head -300 || true
 
+      - name: Show SwiftUI shape/style declarations (reference for compat types)
+        continue-on-error: true
+        run: |
+          F=$(find "$(xcrun --sdk iphoneos --show-sdk-path)/System/Library/Frameworks/SwiftUI.framework" -name "arm64e-apple-ios.swiftinterface" | head -1)
+          F2=$(find "$(xcrun --sdk iphoneos --show-sdk-path)/System/Library/Frameworks/SwiftUICore.framework" -name "arm64e-apple-ios.swiftinterface" | head -1)
+          echo "接口文件: $F $F2"
+          grep -nE -B2 -A14 "struct _ShapeSubtraction|struct FillShapeStyle|struct HierarchicalShapeStyleModifier|struct TabBarOnlyTabViewStyle|func subtracting\\(|static var fill: |public var secondary: |func secondary\\(" $F $F2 | head -400 || true
+
       - name: Build libiOS16Compat.dylib
         run: |
           chmod +x scripts/build.sh
