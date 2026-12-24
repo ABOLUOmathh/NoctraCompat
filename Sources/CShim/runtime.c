@@ -1547,3 +1547,12 @@ static void compat_install_geo_nudge(void) {
     Method m = v ? class_getInstanceMethod(v, sel_registerName("setTransform:")) : NULL;
     if (m) g_orig_uiview_set_transform = method_setImplementation(m, (IMP)compat_uiview_set_transform);
 }
+
+// 点击兜底（实现见 CompatTapFallback.swift）：iOS 16 SwiftUI 嵌套横向滚动条里按钮的点击位置算错时，
+// 用 UIKit 层的触点 + 无障碍激活补上；文稿目录有 compat_off_tapfallback.flag 时不安装
+extern void ios16compat_install_tap_fallback(void);
+
+__attribute__((constructor))
+static void compat_install_tap_fallback(void) {
+    ios16compat_install_tap_fallback();
+}
