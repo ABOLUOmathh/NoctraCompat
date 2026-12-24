@@ -26,6 +26,7 @@ private final class CompatTapTracker {
     var swiftUIFailed = false
     var recognized = false
     var tracking = false   // 从按下到延迟检查结束，期间记录识别器状态
+    var pendingTab: NSObject?
     var inScroll = false   // 触点到宿主视图之间有 SwiftUI 横向滚动条（标签栏所在结构）
     var notes = 0
 }
@@ -126,19 +127,16 @@ private func compatTapNoteLine(_ kind: String, _ point: CGPoint, _ el: NSObject,
     line.withCString { compatTapNote($0) }
 }
 
-/// 标签组兜底：触点所在按钮未选中，而同一排（中心高度差 < 6pt、高度差 < 10pt）有已选中的按钮 → 视为标签组，激活它。
-/// 激活标签是幂等的（已选中再激活无副作用），因此不必知道 SwiftUI 把这次点击判给了谁
-/// （图像页正常位置点击时，SwiftUI 识别了页面上某个无可见效果的手势，“失败”规则不触发）。
-private func compatTabGroupFallback(host: UIView, window: UIWindow, point: CGPoint) {
-    let sp = window.convert(point, to: nil)
+/// 标签组：触点所在按钮与同一排（中心高度差 < 6pt、高度差 < 10pt）的某个按钮带“已选中”特征（可以是它自己）。
+/// iOS 16 上横向滚动条（嵌在竖向页面里）内容的 SwiftUI 点击区域整体上移约 28pt：点标签的显示位置时，
+/// SwiftUI 要么判定失败，要么经模糊匹配把点击判给附近的其他按钮（图像页实测会打开下方第一张模板卡片）。
+private func compatTabAt(host: UIView, screenPoint sp: CGPoint) -> NSObject? {
     let buttons = compatCollectButtons(in: host)
-    guard let (el, f, traits) = compatButtonAt(sp, in: buttons), !traits.contains(.selected) else { return }
+    guard let (el, f, _) = compatButtonAt(sp, in: buttons) else { return nil }
     let isTabGroup = buttons.contains { other in
-        other.0 !== el && other.2.contains(.selected)
-            && abs(other.1.midY - f.midY) < 6 && abs(other.1.height - f.height) < 10
+        other.2.contains(.selected) && abs(other.1.midY - f.midY) < 6 && abs(other.1.height - f.height) < 10
     }
-    guard isTabGroup else { return }
-    compatTapNoteLine("标签", point, el, el.accessibilityActivate())
+    return isTabGroup ? el : nil
 }
 
 private func compatTapFallbackFire(host: UIView, window: UIWindow, point: CGPoint) {
@@ -165,20 +163,47 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
             t.swiftUIFailed = false
             t.recognized = false
             t.tracking = true
+            t.pendingTab = nil
             t.host = compatHandledByUIKit(touch.view) ? nil : compatNearestHostingView(touch.view)
             t.inScroll = false
             var v = touch.view
             while let c = v, c !== t.host {
                 // 只看横向滚动条（标签栏）；竖向的聊天列表等不做标签组检查，避免每次点击都构建无障碍树
                 if let sv = c as? UIScrollView, NSStringFromClass(type(of: c)) == "SwiftUI.HostingScrollView",
-                   sv.contentSize.width > sv.bounds.width + 1, sv.contentSize.height <= sv.bounds.height + 1 {
+                   sv.alwaysBounceHorizontal || sv.contentSize.width > sv.bounds.width + 1,
+                   sv.contentSize.height <= sv.bounds.height + 1, !sv.alwaysBounceVertical {
                     t.inScroll = true; break
                 }
                 v = c.superview
             }
         }
     case .ended:
-        guard t.touch === touch, !before else { return }
+        guard t.touch === touch else { return }
+        if before {
+            // 横向滚动条里的标签：在 SwiftUI 处理抬手之前取消它对这次触摸的识别，改由无障碍激活该标签
+            let p = touch.location(in: window)
+            guard t.inScroll, let host = t.host, !CompatSwitch.off("tabgroup"),
+                  hypot(p.x - t.start.x, p.y - t.start.y) < 10, touch.timestamp - t.startTime < 0.6,
+                  let tab = compatTabAt(host: host, screenPoint: window.convert(p, to: nil)) else { return }
+            for g in host.gestureRecognizers ?? [] where compatIsSwiftUIRecognizer(g) {
+                g.isEnabled = false
+                g.isEnabled = true
+            }
+            t.tracking = false
+            t.pendingTab = tab
+            return
+        }
+        if let tab = t.pendingTab {
+            t.pendingTab = nil
+            t.touch = nil
+            let p = touch.location(in: window)
+            DispatchQueue.main.async {
+                if !tab.accessibilityTraits.contains(.selected) {
+                    compatTapNoteLine("标签", p, tab, tab.accessibilityActivate())
+                }
+            }
+            return
+        }
         t.touch = nil
         let p = touch.location(in: window)
         let moved = hypot(p.x - t.start.x, p.y - t.start.y)
@@ -192,12 +217,6 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
             guard let host, let window, host.window === window else { return }
             if t.swiftUIFailed && !t.recognized {
                 compatTapFallbackFire(host: host, window: window, point: p)
-            } else if t.inScroll, !CompatSwitch.off("tabgroup") {
-                // 等 SwiftUI 处理完这次点击（若它本来就点中了标签，届时该标签已是选中状态）
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak host, weak window] in
-                    guard let host, let window, host.window === window, compatTapTracker.touch == nil else { return }
-                    compatTabGroupFallback(host: host, window: window, point: p)
-                }
             }
         }
     case .cancelled:
