@@ -26,6 +26,7 @@ private final class CompatTapTracker {
     var swiftUIFailed = false
     var recognized = false
     var tracking = false   // 从按下到延迟检查结束，期间记录识别器状态
+    var inScroll = false   // 触点到宿主视图之间有 SwiftUI 滚动视图（标签栏所在结构）
     var notes = 0
 }
 
@@ -76,10 +77,9 @@ private func compatTapStateChanged(_ g: UIGestureRecognizer, _ state: Int) {
     }
 }
 
-/// 在页面的无障碍元素里找包含触点（屏幕坐标）、可用、带按钮特征、面积最小的元素
-private func compatFindButton(in root: NSObject, at p: CGPoint) -> NSObject? {
-    var best: NSObject?
-    var bestArea = CGFloat.greatestFiniteMagnitude
+/// 收集页面里所有可用、带按钮特征的无障碍元素（屏幕坐标），面积超过屏幕 1/4 的不要
+private func compatCollectButtons(in root: NSObject) -> [(NSObject, CGRect, UIAccessibilityTraits)] {
+    var out: [(NSObject, CGRect, UIAccessibilityTraits)] = []
     var visited = 0
     let screen = UIScreen.main.bounds
     let maxArea = screen.width * screen.height * 0.25
@@ -89,9 +89,8 @@ private func compatFindButton(in root: NSObject, at p: CGPoint) -> NSObject? {
         if o.isAccessibilityElement {
             let f = o.accessibilityFrame
             let traits = o.accessibilityTraits
-            if traits.contains(.button), !traits.contains(.notEnabled), f.contains(p) {
-                let area = f.width * f.height
-                if area > 0, area < maxArea, area < bestArea { best = o; bestArea = area }
+            if traits.contains(.button), !traits.contains(.notEnabled), f.width * f.height > 0, f.width * f.height < maxArea {
+                out.append((o, f, traits))
             }
             return
         }
@@ -110,21 +109,43 @@ private func compatFindButton(in root: NSObject, at p: CGPoint) -> NSObject? {
         }
     }
     walk(root, 0)
-    return best
+    return out
+}
+
+/// 包含触点、面积最小的按钮
+private func compatButtonAt(_ p: CGPoint, in buttons: [(NSObject, CGRect, UIAccessibilityTraits)]) -> (NSObject, CGRect, UIAccessibilityTraits)? {
+    buttons.filter { $0.1.contains(p) }.min { $0.1.width * $0.1.height < $1.1.width * $1.1.height }
+}
+
+private func compatTapNoteLine(_ kind: String, _ point: CGPoint, _ el: NSObject, _ ok: Bool) {
+    let t = compatTapTracker
+    guard t.notes < 30 else { return }
+    t.notes += 1
+    let label = (el.accessibilityLabel ?? "").prefix(30)
+    let line = "[iOS16Compat] 点击兜底（\(kind)）：(\(Int(point.x)),\(Int(point.y)))，激活按钮「\(label)」结果=\(ok)"
+    line.withCString { compatTapNote($0) }
+}
+
+/// 标签组兜底：触点所在按钮未选中，而同一排（中心高度差 < 6pt、高度差 < 10pt）有已选中的按钮 → 视为标签组，激活它。
+/// 激活标签是幂等的（已选中再激活无副作用），因此不必知道 SwiftUI 把这次点击判给了谁
+/// （图像页正常位置点击时，SwiftUI 识别了页面上某个无可见效果的手势，“失败”规则不触发）。
+private func compatTabGroupFallback(host: UIView, window: UIWindow, point: CGPoint) {
+    let sp = window.convert(point, to: nil)
+    let buttons = compatCollectButtons(in: host)
+    guard let (el, f, traits) = compatButtonAt(sp, in: buttons), !traits.contains(.selected) else { return }
+    let isTabGroup = buttons.contains { other in
+        other.0 !== el && other.2.contains(.selected)
+            && abs(other.1.midY - f.midY) < 6 && abs(other.1.height - f.height) < 10
+    }
+    guard isTabGroup else { return }
+    compatTapNoteLine("标签", point, el, el.accessibilityActivate())
 }
 
 private func compatTapFallbackFire(host: UIView, window: UIWindow, point: CGPoint) {
-    let screenPoint = window.convert(point, to: nil)
+    let sp = window.convert(point, to: nil)
     // 只在触点所属的宿主视图里找：搜整个窗口会找到被模态页遮住的下层按钮（实测误找到详情页背后的卡片）
-    guard let el = compatFindButton(in: host, at: screenPoint) else { return }
-    let ok = el.accessibilityActivate()
-    let t = compatTapTracker
-    if t.notes < 20 {
-        t.notes += 1
-        let label = (el.accessibilityLabel ?? "").prefix(30)
-        let line = "[iOS16Compat] 点击兜底：SwiftUI 未响应 (\(Int(point.x)),\(Int(point.y)))，激活按钮「\(label)」结果=\(ok)"
-        line.withCString { compatTapNote($0) }
-    }
+    guard let (el, _, _) = compatButtonAt(sp, in: compatCollectButtons(in: host)) else { return }
+    compatTapNoteLine("未响应", point, el, el.accessibilityActivate())
 }
 
 private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool) {
@@ -145,6 +166,12 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
             t.recognized = false
             t.tracking = true
             t.host = compatHandledByUIKit(touch.view) ? nil : compatNearestHostingView(touch.view)
+            t.inScroll = false
+            var v = touch.view
+            while let c = v, c !== t.host {
+                if NSStringFromClass(type(of: c)) == "SwiftUI.HostingScrollView" { t.inScroll = true; break }
+                v = c.superview
+            }
         }
     case .ended:
         guard t.touch === touch, !before else { return }
@@ -158,8 +185,16 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
             let t = compatTapTracker
             guard t.tracking, t.touch == nil else { return }  // 期间已开始新的触摸
             t.tracking = false
-            guard t.swiftUIFailed, !t.recognized, let host, let window, host.window === window else { return }
-            compatTapFallbackFire(host: host, window: window, point: p)
+            guard let host, let window, host.window === window else { return }
+            if t.swiftUIFailed && !t.recognized {
+                compatTapFallbackFire(host: host, window: window, point: p)
+            } else if t.inScroll, !CompatSwitch.off("tabgroup") {
+                // 等 SwiftUI 处理完这次点击（若它本来就点中了标签，届时该标签已是选中状态）
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak host, weak window] in
+                    guard let host, let window, host.window === window, compatTapTracker.touch == nil else { return }
+                    compatTabGroupFallback(host: host, window: window, point: p)
+                }
+            }
         }
     case .cancelled:
         if t.touch === touch { t.touch = nil; t.tracking = false }
