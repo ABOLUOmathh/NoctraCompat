@@ -920,3 +920,49 @@ enum CompatSwitch {
         if first { compatOnChangeNote("switch-note " + text) }
     }
 }
+
+// ----------------------------------------------------------------------------
+// SenPlayer：View.navigationDestination(isPresented:destination:) 的 iOS 16 修正
+// ----------------------------------------------------------------------------
+// iOS 16 推入的目标页用的是较早一次求值得到的视图值，之后父视图重新求值只更新构造参数；目标页里
+// 用 @State(initialValue:) 保存的值（如 SenPlayer 添加服务器页的服务器类型）因此一直停在旧值（nil），
+// 点“保存”时直接静默返回。iOS 17 起系统行为已改。
+// 做法：父视图每次求值都把最新的目标页放进引用盒；每次从“未显示”变为“显示”时换一个新身份，
+// 让目标页的 @State 按最新的构造参数重新初始化。仍由系统 navigationDestination(isPresented:) 负责推入。
+// 打包脚本在兼容库导出本函数时，把应用对原生符号（及其不透明返回类型描述符）的导入改名指向这里。
+final class CompatNavDestBox<V: View> {
+    var latest: V?
+    var generation = 0
+    var wasPresented = false
+}
+
+struct CompatNavDestHost<V: View>: View {
+    let box: CompatNavDestBox<V>
+    let fallback: V
+    var body: some View {
+        // 读取引用盒里的最新目标页；即使系统传来的是旧的宿主值，也能拿到父视图最近一次求值的结果
+        (box.latest ?? fallback).id(box.generation)
+    }
+}
+
+struct CompatNavDestIsPresentedModifier<V: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let destination: V
+    @State private var box = CompatNavDestBox<V>()
+
+    func body(content: Content) -> some View {
+        let b = box
+        b.latest = destination
+        if isPresented && !b.wasPresented { b.generation &+= 1 }
+        b.wasPresented = isPresented
+        return content.navigationDestination(isPresented: $isPresented) {
+            CompatNavDestHost(box: b, fallback: destination)
+        }
+    }
+}
+
+extension View {
+    public func _c_nd<V: View>(isPresented: Binding<Bool>, @ViewBuilder destination: () -> V) -> some View {
+        modifier(CompatNavDestIsPresentedModifier(isPresented: isPresented, destination: destination()))
+    }
+}
