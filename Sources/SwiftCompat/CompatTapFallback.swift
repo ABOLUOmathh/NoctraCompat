@@ -49,6 +49,17 @@ private func compatNearestHostingView(_ v: UIView?) -> UIView? {
     return nil
 }
 
+/// 触点视图链里有 UIKit 列表单元格或控件时不兜底：它们靠 touchesEnded 处理点击（不经手势识别器），
+/// 这时 SwiftUI 识别器“失败”且无识别器接手是正常的，兜底会造成重复操作（实测侧栏行会被再激活一次）
+private func compatHandledByUIKit(_ v: UIView?) -> Bool {
+    var cur = v
+    while let c = cur {
+        if c is UITableViewCell || c is UICollectionViewCell || c is UIControl { return true }
+        cur = c.superview
+    }
+    return false
+}
+
 /// 识别器状态变化（替换 -[UIGestureRecognizer setState:]）：只在跟踪中的单指触摸期间记录。
 /// 不能在事件前后轮询 touch.gestureRecognizers：UIKit 会把已失败的识别器从触摸上摘掉，轮询永远看不到“失败”。
 private var compatOrigSetState: IMP?
@@ -133,7 +144,7 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
             t.swiftUIFailed = false
             t.recognized = false
             t.tracking = true
-            t.host = compatNearestHostingView(touch.view)
+            t.host = compatHandledByUIKit(touch.view) ? nil : compatNearestHostingView(touch.view)
         }
     case .ended:
         guard t.touch === touch, !before else { return }
