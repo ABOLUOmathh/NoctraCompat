@@ -1425,3 +1425,109 @@ static void compat_install_override_trait_throttle(void) {
     g_sel_set_override_traits = sel_registerName("setOverrideTraitCollection:forChildViewController:");
     if (m) g_orig_set_override_traits = method_setImplementation(m, (IMP)compat_set_override_traits);
 }
+
+// ---------------------------------------------------------------------------
+// 祖先视图 transform 变化后刷新 SwiftUI 宿主视图的全局坐标
+//
+// iOS 16 的 _UIHostingView 只在自己的 frame 真正改变时重新计算“在窗口中的位置”，
+// 祖先视图改 transform 时不会更新（iOS 18 会）。ChatGPT 侧栏打开时用
+// transform = 平移(310, 0) 推开主面板；在侧栏打开状态下新建的页面（资料库、定时任务等）
+// 记住的是平移后的位置，侧栏收起后 SwiftUI 仍按旧坐标做点击判定 → 页面上所有按钮都点不动。
+// 处理：大视图的平移量变化后，在下一轮主线程把其子树里的宿主视图 frame 挪 0.5pt 再挪回
+// （同一轮内完成，不会显示出来），让 SwiftUI 重新计算坐标。
+// 开关：Documents/compat_off_geonudge.flag 存在时关闭。
+// ---------------------------------------------------------------------------
+typedef struct { double a, b, c, d, tx, ty; } compat_affine_t;
+typedef struct { double x, y, w, h; } compat_rect_t;
+
+static IMP g_orig_uiview_set_transform;
+static int g_geo_nudge_state = -1;  // -1 未判断 / 0 关闭 / 1 开启
+static int g_geo_nudge_logged;
+#define COMPAT_GEO_PENDING_MAX 8
+static id g_geo_pending[COMPAT_GEO_PENDING_MAX];
+
+static int compat_is_hosting_view(id view) {
+    for (Class c = object_getClass(view); c; c = class_getSuperclass(c)) {
+        const char *n = class_getName(c);
+        if (strncmp(n, "_TtGC7SwiftUI14_UIHostingView", 29) == 0) return 1;
+        if (strcmp(n, "UIView") == 0) return 0;
+    }
+    return 0;
+}
+
+static void compat_geo_nudge_walk(id view, int depth, int *count) {
+    if (!view || depth > 64 || *count >= 256) return;
+    static SEL sFrame, sSetFrame, sSubviews, sCount, sAtIndex, sTransform;
+    if (!sFrame) {
+        sFrame = sel_registerName("frame"); sSetFrame = sel_registerName("setFrame:");
+        sSubviews = sel_registerName("subviews"); sCount = sel_registerName("count");
+        sAtIndex = sel_registerName("objectAtIndex:"); sTransform = sel_registerName("transform");
+    }
+    if (compat_is_hosting_view(view)) {
+        compat_affine_t t = ((compat_affine_t (*)(id, SEL))objc_msgSend)(view, sTransform);
+        if (t.a == 1 && t.b == 0 && t.c == 0 && t.d == 1 && t.tx == 0 && t.ty == 0) {
+            compat_rect_t f = ((compat_rect_t (*)(id, SEL))objc_msgSend)(view, sFrame);
+            compat_rect_t g = f;
+            g.x += 0.5;
+            ((void (*)(id, SEL, compat_rect_t))objc_msgSend)(view, sSetFrame, g);
+            ((void (*)(id, SEL, compat_rect_t))objc_msgSend)(view, sSetFrame, f);
+            (*count)++;
+        }
+    }
+    id subs = ((id (*)(id, SEL))objc_msgSend)(view, sSubviews);
+    unsigned long n = subs ? ((unsigned long (*)(id, SEL))objc_msgSend)(subs, sCount) : 0;
+    for (unsigned long i = 0; i < n; i++)
+        compat_geo_nudge_walk(((id (*)(id, SEL, unsigned long))objc_msgSend)(subs, sAtIndex, i), depth + 1, count);
+}
+
+static void compat_geo_flush(void *ctx) {
+    id view = (id)ctx;
+    for (int i = 0; i < COMPAT_GEO_PENDING_MAX; i++)
+        if (g_geo_pending[i] == view) g_geo_pending[i] = NULL;
+    int count = 0;
+    if (((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("window")))
+        compat_geo_nudge_walk(view, 0, &count);
+    if (count && g_geo_nudge_logged < 10) {
+        g_geo_nudge_logged++;
+        char line[200];
+        snprintf(line, sizeof line, "[iOS16Compat] 祖先平移变化后刷新 SwiftUI 坐标: %s 下 %d 个宿主视图", object_getClassName(view), count);
+        ios16compat_note(line);
+    }
+    CFRelease((CFTypeRef)view);
+}
+
+static void compat_uiview_set_transform(id self, SEL _cmd, compat_affine_t t) {
+    static SEL sTransform, sWindow, sBounds;
+    if (!sTransform) { sTransform = sel_registerName("transform"); sWindow = sel_registerName("window"); sBounds = sel_registerName("bounds"); }
+    compat_affine_t old = ((compat_affine_t (*)(id, SEL))objc_msgSend)(self, sTransform);
+    ((void (*)(id, SEL, compat_affine_t))g_orig_uiview_set_transform)(self, _cmd, t);
+    double dx = old.tx - t.tx, dy = old.ty - t.ty;
+    if (dx < 1 && dx > -1 && dy < 1 && dy > -1) return;
+    if (g_geo_nudge_state < 0) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/Documents/compat_off_geonudge.flag", getenv("HOME") ?: "");
+        g_geo_nudge_state = access(path, F_OK) == 0 ? 0 : 1;
+    }
+    if (!g_geo_nudge_state) return;
+    id win = ((id (*)(id, SEL))objc_msgSend)(self, sWindow);
+    if (!win) return;
+    compat_rect_t b = ((compat_rect_t (*)(id, SEL))objc_msgSend)(self, sBounds);
+    compat_rect_t wb = ((compat_rect_t (*)(id, SEL))objc_msgSend)(win, sBounds);
+    if (b.w * b.h < 0.4 * wb.w * wb.h) return;  // 只处理面板级的大视图
+    int slot = -1;
+    for (int i = 0; i < COMPAT_GEO_PENDING_MAX; i++) {
+        if (g_geo_pending[i] == self) return;  // 已排队
+        if (!g_geo_pending[i] && slot < 0) slot = i;
+    }
+    if (slot < 0) return;
+    g_geo_pending[slot] = self;
+    CFRetain((CFTypeRef)self);
+    dispatch_async_f(dispatch_get_main_queue(), (void *)self, compat_geo_flush);
+}
+
+__attribute__((constructor))
+static void compat_install_geo_nudge(void) {
+    Class v = objc_getClass("UIView");
+    Method m = v ? class_getInstanceMethod(v, sel_registerName("setTransform:")) : NULL;
+    if (m) g_orig_uiview_set_transform = method_setImplementation(m, (IMP)compat_uiview_set_transform);
+}
