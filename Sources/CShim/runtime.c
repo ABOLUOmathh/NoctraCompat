@@ -126,6 +126,20 @@ extern const char _compat_chartcontent_mp __asm__("_$s6Charts12ChartContentMp");
 __attribute__((used, aligned(8)))
 void *_compat_sector_wp_storage[16] __asm__("_$s6Charts10SectorMarkVAA12ChartContentAAWP");
 
+// SwiftUI.TabBarOnlyTabViewStyle : SwiftUI.TabViewStyle —— 同上，见证表由 Swift 侧导出函数取得。
+extern const void *ios16compat_tabbaronly_witness_table(void);
+extern const char _compat_tabviewstyle_mp __asm__("_$s7SwiftUI12TabViewStyleMp");
+__attribute__((used, aligned(8)))
+void *_compat_tabbaronly_wp_storage[16] __asm__("_$s7SwiftUI010TabBarOnlyC9ViewStyleVAA0cfG0AAWP");
+
+// 按协议描述符里的要求数（+1 个描述符槽）拷贝见证表，最多 16 个字。
+static void compat_copy_wt(void **dst, const void *wt, const void *proto_desc) {
+    if (!wt || !proto_desc) return;
+    uint32_t n = *(const uint32_t *)((const char *)proto_desc + 16) + 1;
+    if (n > 16) n = 16;
+    memcpy(dst, wt, n * sizeof(void *));
+}
+
 __attribute__((used, aligned(8)))
 void *_compat_cuc_wp_storage[16] __asm__("_$s5UIKit33UIContentUnavailableConfigurationVAA0bD0AAWP");
 
@@ -1160,12 +1174,9 @@ static void compat_init_swift_metadata(void) {
     {
         const void *smd = _compat_sector_ma(0).metadata;
         const void *swt = smd ? swift_getWitnessTable(&_compat_sector_mc, smd, NULL) : NULL;
-        if (swt) {
-            uint32_t n = *(const uint32_t *)((const char *)&_compat_chartcontent_mp + 16) + 1;
-            if (n > 16) n = 16;
-            memcpy(_compat_sector_wp_storage, swt, n * sizeof(void *));
-        }
+        compat_copy_wt(_compat_sector_wp_storage, swt, &_compat_chartcontent_mp);
     }
+    compat_copy_wt(_compat_tabbaronly_wp_storage, ios16compat_tabbaronly_witness_table(), &_compat_tabviewstyle_mp);
     const void *cuc_wt = ios16compat_cuc_witness_table();
     if (cuc_wt) {
         memcpy(_compat_cuc_wp_storage, cuc_wt, sizeof(_compat_cuc_wp_storage));

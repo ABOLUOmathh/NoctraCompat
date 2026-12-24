@@ -626,6 +626,82 @@ extension Shape where Self == ButtonBorderShape {
     public static var _c_buttonBorder: ButtonBorderShape { .automatic }
 }
 
+/// iOS 18 的 .tabViewStyle(.tabBarOnly)。iOS 16 iPhone 上的默认样式本来就是底部标签栏，
+/// 这里把建视图的工作转给 DefaultTabViewStyle：两种样式都是空结构体，_TabViewValue 的内存布局相同。
+/// 应用直接引用它的 TabViewStyle 见证表（WP），由 runtime.c 在加载时用下面导出的真实见证表填好。
+public struct CompatTabBarOnlyTabViewStyle: TabViewStyle {
+    public init() {}
+
+    public static func _makeView<S: Hashable>(value: _GraphValue<_TabViewValue<CompatTabBarOnlyTabViewStyle, S>>, inputs: _ViewInputs) -> _ViewOutputs {
+        DefaultTabViewStyle._makeView(value: unsafeBitCast(value, to: _GraphValue<_TabViewValue<DefaultTabViewStyle, S>>.self), inputs: inputs)
+    }
+
+    public static func _makeViewList<S: Hashable>(value: _GraphValue<_TabViewValue<CompatTabBarOnlyTabViewStyle, S>>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        DefaultTabViewStyle._makeViewList(value: unsafeBitCast(value, to: _GraphValue<_TabViewValue<DefaultTabViewStyle, S>>.self), inputs: inputs)
+    }
+}
+
+// iOS 17 的 .fill 填充样式与 .secondary/.tertiary/.quaternary 层级修饰、Shape.subtracting(_:)。
+// 应用里这些值由内联代码直接按字段构造（@frozen），所以字段顺序与系统声明保持一致；
+// 类型名里引用到它们时，没有这些类型会在 iOS 16 上解析失败闪退（与 TabBarOnly 同一机制）。
+
+/// iOS 17 的 FillShapeStyle：系统填充色（systemFill 一族）。
+@frozen
+public struct CompatFillShapeStyle: ShapeStyle {
+    public init() {}
+    public func _apply(to shape: inout _ShapeStyle_Shape) {
+        Color(uiColor: .systemFill)._apply(to: &shape)
+    }
+}
+
+/// iOS 17 的 HierarchicalShapeStyleModifier：base 的第 level 层（1 次要、2 第三、3 第四）。
+@frozen
+public struct CompatHierarchicalShapeStyleModifier<Base: ShapeStyle>: ShapeStyle {
+    @usableFromInline var base: Base
+    @usableFromInline var level: Int
+
+    public func _apply(to shape: inout _ShapeStyle_Shape) {
+        if Base.self == CompatFillShapeStyle.self {
+            let fills: [UIColor] = [.systemFill, .secondarySystemFill, .tertiarySystemFill, .quaternarySystemFill]
+            Color(uiColor: fills[max(0, min(level, 3))])._apply(to: &shape)
+            return
+        }
+        let alpha: [Double] = [1.0, 0.6, 0.3, 0.18]
+        base.opacity(alpha[max(0, min(level, 3))])._apply(to: &shape)
+    }
+}
+
+/// iOS 17 的 _ShapeSubtraction（lhs.subtracting(rhs)）：用 iOS 16 起就有的 CGPath.subtracting 求差集。
+@frozen
+public struct Compat_ShapeSubtraction<T: Shape, U: Shape>: Shape {
+    @usableFromInline var lhs: T
+    @usableFromInline var rhs: U
+    @usableFromInline var eoFill: Bool
+
+    public func path(in r: CGRect) -> Path {
+        let a = lhs.path(in: r).cgPath
+        let b = rhs.path(in: r).cgPath
+        return Path(a.subtracting(b, using: eoFill ? .evenOdd : .winding))
+    }
+
+    public typealias AnimatableData = AnimatablePair<T.AnimatableData, U.AnimatableData>
+    public var animatableData: AnimatableData {
+        get { AnimatablePair(lhs.animatableData, rhs.animatableData) }
+        set {
+            lhs.animatableData = newValue.first
+            rhs.animatableData = newValue.second
+        }
+    }
+}
+
+@_cdecl("ios16compat_tabbaronly_witness_table")
+public func ios16compat_tabbaronly_witness_table() -> UnsafeRawPointer {
+    let ex: any TabViewStyle = CompatTabBarOnlyTabViewStyle()
+    return withUnsafeBytes(of: ex) { buf in
+        buf.load(fromByteOffset: 4 * MemoryLayout<Int>.size, as: UnsafeRawPointer.self)
+    }
+}
+
 extension ContentShapeKinds {
     public static var _c_accessibility: ContentShapeKinds { .interaction }
 }
