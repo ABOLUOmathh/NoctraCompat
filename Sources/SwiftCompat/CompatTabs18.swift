@@ -73,7 +73,9 @@ extension ForEach: CompatTabContent where Content: CompatTabContent {
 }
 
 public struct CompatTabContentBuilder<TabValue: Hashable> {
-    public struct Content<C: CompatTabContent>: View where TabValue == C.TabValue {
+    // 不能写 where TabValue == C.TabValue：那样编译器会把 TabValue: Hashable 当作多余要求删掉，
+    // 关键泛型参数从 4 个变成 3 个（改走寄存器传参），而应用按 iOS 18 的 4 个参数（指针数组）调用 → 闪退（资料库页）。
+    public struct Content<C: CompatTabContent>: View {
         let content: C
         public var body: some View { content._identifiedView }
     }
