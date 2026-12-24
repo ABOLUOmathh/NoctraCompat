@@ -1480,20 +1480,33 @@ static void compat_geo_nudge_walk(id view, int depth, int *count) {
         compat_geo_nudge_walk(((id (*)(id, SEL, unsigned long))objc_msgSend)(subs, sAtIndex, i), depth + 1, count);
 }
 
+// 新页面的宿主视图往往在侧栏收起动画开始后才建好/布局，只刷一次会漏：
+// 立即刷一次，再在 0.4 秒、1.0 秒（动画结束后）各补一次。
+typedef struct { id view; int pass; } compat_geo_job_t;
+
 static void compat_geo_flush(void *ctx) {
-    id view = (id)ctx;
-    for (int i = 0; i < COMPAT_GEO_PENDING_MAX; i++)
-        if (g_geo_pending[i] == view) g_geo_pending[i] = NULL;
+    compat_geo_job_t *job = (compat_geo_job_t *)ctx;
+    id view = job->view;
+    if (job->pass == 0)
+        for (int i = 0; i < COMPAT_GEO_PENDING_MAX; i++)
+            if (g_geo_pending[i] == view) g_geo_pending[i] = NULL;
     int count = 0;
     if (((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("window")))
         compat_geo_nudge_walk(view, 0, &count);
     if (count && g_geo_nudge_logged < 10) {
         g_geo_nudge_logged++;
-        char line[200];
-        snprintf(line, sizeof line, "[iOS16Compat] 祖先平移变化后刷新 SwiftUI 坐标: %s 下 %d 个宿主视图", object_getClassName(view), count);
+        char line[220];
+        snprintf(line, sizeof line, "[iOS16Compat] 祖先平移变化后刷新 SwiftUI 坐标(第 %d 次): %s 下 %d 个宿主视图", job->pass + 1, object_getClassName(view), count);
         ios16compat_note(line);
     }
+    if (job->pass < 2) {
+        double delay = job->pass == 0 ? 0.4 : 0.6;
+        job->pass++;
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), job, compat_geo_flush);
+        return;
+    }
     CFRelease((CFTypeRef)view);
+    free(job);
 }
 
 static void compat_uiview_set_transform(id self, SEL _cmd, compat_affine_t t) {
@@ -1521,8 +1534,11 @@ static void compat_uiview_set_transform(id self, SEL _cmd, compat_affine_t t) {
     }
     if (slot < 0) return;
     g_geo_pending[slot] = self;
+    compat_geo_job_t *job = (compat_geo_job_t *)calloc(1, sizeof *job);
+    if (!job) { g_geo_pending[slot] = NULL; return; }
+    job->view = self;
     CFRetain((CFTypeRef)self);
-    dispatch_async_f(dispatch_get_main_queue(), (void *)self, compat_geo_flush);
+    dispatch_async_f(dispatch_get_main_queue(), job, compat_geo_flush);
 }
 
 __attribute__((constructor))
