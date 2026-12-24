@@ -10,6 +10,9 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    # iOS 18 Foundation 日期格式（CompatFormat18.swift）
+    ("NoctraCompat.CompatAnchoredRelativeFormatStyle", "Foundation.Date.AnchoredRelativeFormatStyle"),
+    ("NoctraCompat.CompatDateFormatStyleAttributed", "Foundation.Date.FormatStyle.Attributed"),
     # iOS 17/18 Swift Charts（CompatCharts17.swift）
     ("NoctraCompat.CompatAnnotationOverflowResolution", "Charts.AnnotationOverflowResolution"),
     ("NoctraCompat.CompatBuilderTuple", "Charts.BuilderTuple"),
@@ -164,6 +167,10 @@ TYPE_MAP = [
 
 # 方法/标签还原规则
 NAME_FIXUPS = [
+    # Foundation 日期格式：属性在类型本身上，一致性归 Foundation
+    ("(extension in NoctraCompat):Foundation.Date.FormatStyle._c_attributedStyle", "Foundation.Date.FormatStyle.attributedStyle"),
+    ("Foundation.Date.AnchoredRelativeFormatStyle : Foundation.FormatStyle in NoctraCompat", "Foundation.Date.AnchoredRelativeFormatStyle : Foundation.FormatStyle in Foundation"),
+    ("Foundation.Date.FormatStyle.Attributed : Foundation.FormatStyle in NoctraCompat", "Foundation.Date.FormatStyle.Attributed : Foundation.FormatStyle in Foundation"),
     # Swift Charts：ChartProxy 的新成员属于类型本身；ChartContent 扩展方法与 SectorMark 一致性归 Charts
     ("(extension in NoctraCompat):Charts.ChartProxy.", "Charts.ChartProxy."),
     ("(extension in NoctraCompat):Charts.ChartContent.", "(extension in Charts):Charts.ChartContent."),
@@ -221,6 +228,8 @@ NAME_FIXUPS = [
 # 无法靠文本替换对上的少数符号：目标符号的 demangle 名 -> 兼容库里对应符号的 demangle 名（逐字）。
 # iOS 17 Charts.BuilderTuple 用参数包，兼容库用单参数 CompatBuilderTuple<T>（T 为元组，打包时把类型名里的参数包改写成元组）。
 EXPLICIT_PAIRS = {
+    "protocol conformance descriptor for SwiftUI.ButtonBorderShape : SwiftUI.Shape in SwiftUI":
+        "protocol conformance descriptor for NoctraCompat.CompatButtonBorderShapeAsShape : SwiftUI.Shape in NoctraCompat",
     "protocol conformance descriptor for <each A where A: Charts.ChartContent> Charts.BuilderTuple<Pack{repeat A}> : Charts.ChartContent in Charts":
         "protocol conformance descriptor for NoctraCompat.CompatBuilderTuple<A> : Charts.ChartContent in NoctraCompat",
     "protocol conformance descriptor for <each A where A: Charts.AxisContent> Charts.BuilderTuple<Pack{repeat A}> : Charts.AxisContent in Charts":

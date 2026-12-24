@@ -118,6 +118,14 @@ extern void *g_never_intent_result_wt[16];
 __attribute__((used, aligned(8)))
 void *_compat_gge_wp_storage[16] __asm__("_$s7SwiftUI20_GeometryGroupEffectVAA12ViewModifierAAWP");
 
+// Charts.SectorMark : Charts.ChartContent —— 应用直接引用 WP。兼容库的 CompatSectorMark 对外部协议只有 Mc，
+// 构造时实例化真实见证表，按 iOS 16 Charts 协议描述符里的要求数（+1 个描述符槽）拷贝到这里。
+extern const char _compat_sector_mc __asm__("_$s12NoctraCompat0B10SectorMarkV6Charts12ChartContentAAMc");
+extern SwiftMetadataResponse _compat_sector_ma(size_t req) __asm__("_$s12NoctraCompat0B10SectorMarkVMa");
+extern const char _compat_chartcontent_mp __asm__("_$s6Charts12ChartContentMp");
+__attribute__((used, aligned(8)))
+void *_compat_sector_wp_storage[16] __asm__("_$s6Charts10SectorMarkVAA12ChartContentAAWP");
+
 __attribute__((used, aligned(8)))
 void *_compat_cuc_wp_storage[16] __asm__("_$s5UIKit33UIContentUnavailableConfigurationVAA0bD0AAWP");
 
@@ -1148,6 +1156,15 @@ static void compat_init_swift_metadata(void) {
     const void *wt = swift_getWitnessTable(&_compat_gge_mc, &_compat_gge_meta, NULL);
     if (wt) {
         memcpy(_compat_gge_wp_storage, wt, sizeof(_compat_gge_wp_storage));
+    }
+    {
+        const void *smd = _compat_sector_ma(0).metadata;
+        const void *swt = smd ? swift_getWitnessTable(&_compat_sector_mc, smd, NULL) : NULL;
+        if (swt) {
+            uint32_t n = *(const uint32_t *)((const char *)&_compat_chartcontent_mp + 16) + 1;
+            if (n > 16) n = 16;
+            memcpy(_compat_sector_wp_storage, swt, n * sizeof(void *));
+        }
     }
     const void *cuc_wt = ios16compat_cuc_witness_table();
     if (cuc_wt) {

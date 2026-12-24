@@ -593,6 +593,39 @@ extension ButtonBorderShape {
     public static var _c_circle: ButtonBorderShape { .capsule }
 }
 
+/// iOS 17 起 ButtonBorderShape 本身就是 Shape（如 .clipShape(.buttonBorder)），iOS 16 没有这项一致性。
+/// 这里用只有一个 ButtonBorderShape 字段（内存布局与它相同）的类型实现 Shape，
+/// 别名脚本把系统的“ButtonBorderShape : Shape”一致性描述符指向它（见 make_aliases.py 的 EXPLICIT_PAIRS）。
+public struct CompatButtonBorderShapeAsShape: Shape {
+    let raw: ButtonBorderShape
+
+    public func path(in rect: CGRect) -> Path {
+        if raw == .capsule {
+            return Capsule(style: .continuous).path(in: rect)
+        }
+        var radius: CGFloat? = nil
+        if raw != .roundedRectangle && raw != .automatic {
+            radius = compatFirstCGFloat(raw, depth: 0)
+        }
+        let r = radius ?? min(8, min(rect.width, rect.height) / 2)
+        return RoundedRectangle(cornerRadius: r, style: .continuous).path(in: rect)
+    }
+}
+
+private func compatFirstCGFloat(_ v: Any, depth: Int) -> CGFloat? {
+    if let f = v as? CGFloat { return f }
+    if let d = v as? Double { return CGFloat(d) }
+    guard depth < 4 else { return nil }
+    for c in Mirror(reflecting: v).children {
+        if let f = compatFirstCGFloat(c.value, depth: depth + 1) { return f }
+    }
+    return nil
+}
+
+extension Shape where Self == ButtonBorderShape {
+    public static var _c_buttonBorder: ButtonBorderShape { .automatic }
+}
+
 extension ContentShapeKinds {
     public static var _c_accessibility: ContentShapeKinds { .interaction }
 }

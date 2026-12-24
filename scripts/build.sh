@@ -50,6 +50,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatServices18.swift"
   "$ROOT/Sources/SwiftCompat/CompatMapKit17.swift"
   "$ROOT/Sources/SwiftCompat/CompatCharts17.swift"
+  "$ROOT/Sources/SwiftCompat/CompatFormat18.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
