@@ -39,6 +39,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatRex139.swift"
   "$ROOT/Sources/SwiftCompat/CompatCoreDataStaged17.swift"
   "$ROOT/Sources/SwiftCompat/CompatStoreKit17.swift"
+  "$ROOT/Sources/SwiftCompat/CompatSenPlayer15.swift"
 )
 
 xcrun --sdk iphoneos swiftc \

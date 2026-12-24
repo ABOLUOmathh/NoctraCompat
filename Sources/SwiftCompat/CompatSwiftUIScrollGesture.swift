@@ -73,9 +73,16 @@ public struct CompatSpatialTapGesture: Gesture {
         self.count = count
     }
 
-    public var body: AnyGesture<CGPoint> {
+    public struct Value: Equatable, @unchecked Sendable {
+        public var location: CGPoint
+    }
+
+    /// 点击判定交给 TapGesture，触点位置由同时进行的零距离拖动给出（iOS 15 的 TapGesture 不带位置）
+    public var body: AnyGesture<Value> {
         AnyGesture(
-            TapGesture(count: count).map { _ in CGPoint.zero }
+            TapGesture(count: count)
+                .simultaneously(with: DragGesture(minimumDistance: 0))
+                .map { Value(location: $0.second?.location ?? .zero) }
         )
     }
 }

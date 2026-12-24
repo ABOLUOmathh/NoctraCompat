@@ -1010,3 +1010,28 @@ const CFStringRef NSPersistentStoreStagedMigrationManagerOptionKey = CFSTR("NSPe
 
 extern void ios15compat_install_coredata17(void);
 __attribute__((constructor)) static void install_coredata17(void) { ios15compat_install_coredata17(); }
+
+// ============================================================================
+// iOS 16 VideoToolbox 画面旋转会话（VTPixelRotationSession）：iOS 15 没有，创建时如实返回错误，应用走自己的退路
+// ============================================================================
+#define COMPAT_VT_PARAM_ERR (-12902)  /* kVTParameterErr */
+__attribute__((used, visibility("default")))
+int32_t VTPixelRotationSessionCreate(CFAllocatorRef allocator, void **sessionOut) {
+    (void)allocator;
+    if (sessionOut) *sessionOut = NULL;
+    return COMPAT_VT_PARAM_ERR;
+}
+__attribute__((used, visibility("default")))
+void VTPixelRotationSessionInvalidate(void *session) { (void)session; }
+__attribute__((used, visibility("default")))
+int32_t VTPixelRotationSessionRotateImage(void *session, void *src, void *dst) {
+    (void)session; (void)src; (void)dst;
+    return COMPAT_VT_PARAM_ERR;
+}
+__attribute__((used, visibility("default"))) const CFStringRef kVTPixelRotationPropertyKey_Rotation = CFSTR("Rotation");
+__attribute__((used, visibility("default"))) const CFStringRef kVTPixelRotationPropertyKey_FlipHorizontalOrientation = CFSTR("FlipHorizontalOrientation");
+__attribute__((used, visibility("default"))) const CFStringRef kVTPixelRotationPropertyKey_FlipVerticalOrientation = CFSTR("FlipVerticalOrientation");
+__attribute__((used, visibility("default"))) const CFStringRef kVTRotation_0 = CFSTR("0");
+__attribute__((used, visibility("default"))) const CFStringRef kVTRotation_CW90 = CFSTR("CW90");
+__attribute__((used, visibility("default"))) const CFStringRef kVTRotation_180 = CFSTR("180");
+__attribute__((used, visibility("default"))) const CFStringRef kVTRotation_CCW90 = CFSTR("CCW90");

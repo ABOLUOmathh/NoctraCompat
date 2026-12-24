@@ -10,9 +10,14 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatPresentationContentInteraction", "SwiftUI.PresentationContentInteraction"),
+    ("NoctraCompat.CompatIsSelectionEnabledTraitKey", "SwiftUI.IsSelectionEnabledTraitKey"),
+    ("NoctraCompat.CompatPresentationDetent", "SwiftUI.PresentationDetent"),
+    ("NoctraCompat.CompatMenuOrder", "SwiftUI.MenuOrder"),
+    ("NoctraCompat.withObservationTracking", "Observation.withObservationTracking"),
     # SenPlayer：iOS 17 Core Data 分阶段迁移（Swift 扩展构造器归属 CoreData）
-    ("NoctraCompat.CompatNSCustomMigrationStage.__allocating_init(migratingFrom", "(extension in CoreData):__C.NSCustomMigrationStage.__allocating_init(migratingFrom"),
-    ("NoctraCompat.CompatNSStagedMigrationManager.__allocating_init(", "(extension in CoreData):__C.NSStagedMigrationManager.__allocating_init("),
+    ("NoctraCompat.CompatNSCustomMigrationStage.__allocating_init(migratingFrom", "(extension in CoreData):__C.NSCustomMigrationStage.init(migratingFrom"),
+    ("NoctraCompat.CompatNSStagedMigrationManager.__allocating_init([", "(extension in CoreData):__C.NSStagedMigrationManager.init(["),
     ("NoctraCompat.CompatNSManagedObjectModelReference", "__C.NSManagedObjectModelReference"),
     ("NoctraCompat.CompatNSCustomMigrationStage", "__C.NSCustomMigrationStage"),
     ("NoctraCompat.CompatNSStagedMigrationManager", "__C.NSStagedMigrationManager"),
@@ -195,6 +200,7 @@ NAME_FIXUPS = [
     ("_c__regexString:", "_regexString:"),
     ("_c_payloadType:", "payloadType:"),
     ("_c_components:", "components:"),
+    ("_c_filePath:", "filePath:"),
     ("_c_value:", "value:"),
     ("_c_content:", "content:"),
     ("_c_observableWrappedValue:", "wrappedValue:"),

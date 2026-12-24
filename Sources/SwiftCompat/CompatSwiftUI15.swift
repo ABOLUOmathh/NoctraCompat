@@ -649,7 +649,10 @@ public struct CompatToolbarPlacement: Hashable {
 
 public struct CompatScrollIndicatorVisibility {
     public let raw: Int
+    public static var automatic: CompatScrollIndicatorVisibility { .init(raw: 0) }
+    public static var visible: CompatScrollIndicatorVisibility { .init(raw: 1) }
     public static var hidden: CompatScrollIndicatorVisibility { .init(raw: 2) }
+    public static var never: CompatScrollIndicatorVisibility { .init(raw: 3) }
 }
 
 public struct CompatScrollDismissesKeyboardMode {

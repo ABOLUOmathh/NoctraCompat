@@ -230,11 +230,56 @@ private enum CompatInputSwitch {
 }
 
 /// 记录“哪个界面节点读过哪个属性”。节点用弱引用保存，界面销毁后自动失效。
+/// withObservationTracking 的一次登记：首个被读属性将要变化时回调一次，随后失效。
+final class CompatTrackingRecord: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+    private let onChange: @Sendable () -> Void
+    init(_ onChange: @escaping @Sendable () -> Void) { self.onChange = onChange }
+    func fire() {
+        lock.lock()
+        let first = !fired
+        fired = true
+        lock.unlock()
+        if first { onChange() }
+    }
+    /// 当前线程上正在进行的跟踪（可嵌套）
+    static var current: [CompatTrackingRecord] {
+        get { (Thread.current.threadDictionary["NoctraCompat.tracking"] as? [CompatTrackingRecord]) ?? [] }
+        set { Thread.current.threadDictionary["NoctraCompat.tracking"] = newValue }
+    }
+}
+
+/// Observation.withObservationTracking(_:onChange:)
+public func withObservationTracking<T>(_ apply: () -> T, onChange: @autoclosure () -> @Sendable () -> Void) -> T {
+    let record = CompatTrackingRecord(onChange())
+    CompatTrackingRecord.current.append(record)
+    defer { CompatTrackingRecord.current.removeLast() }
+    return apply()
+}
+
 private final class CompatObservationStorage: @unchecked Sendable {
     private let lock = NSLock()
     private var readers: [AnyKeyPath: Set<UInt64>] = [:]
+    private var trackers: [AnyKeyPath: [CompatTrackingRecord]] = [:]
+
+    func recordTracking(_ keyPath: AnyKeyPath) {
+        let records = CompatTrackingRecord.current
+        guard !records.isEmpty else { return }
+        lock.lock()
+        trackers[keyPath, default: []].append(contentsOf: records)
+        lock.unlock()
+    }
+
+    func fireTrackers(_ keyPath: AnyKeyPath) {
+        lock.lock()
+        let pending = trackers.removeValue(forKey: keyPath)
+        lock.unlock()
+        pending?.forEach { $0.fire() }
+    }
 
     func recordRead(_ keyPath: AnyKeyPath) {
+        recordTracking(keyPath)
         guard let api = CompatGraphAPI.shared else { return }
         let attribute = api.currentAttribute()
         // 不在界面计算过程中读取（普通业务代码）时无需记录
@@ -281,7 +326,9 @@ public struct CompatObservationRegistrar: Sendable {
     public func willSet<Subject: CompatObservable, Member>(
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
-    ) {}
+    ) {
+        storage.fireTrackers(keyPath)
+    }
 
     public func didSet<Subject: CompatObservable, Member>(
         _ subject: Subject,

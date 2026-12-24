@@ -261,6 +261,27 @@ extension URL {
     ) {
         self = _c_appending(path: path, directoryHint: directoryHint)
     }
+    /// iOS 16：URL(filePath:directoryHint:relativeTo:)
+    public init(_c_filePath path: String, directoryHint: CompatDirectoryHint = .inferFromPath, relativeTo base: URL? = nil) {
+        let isDir: Bool
+        switch directoryHint {
+        case .isDirectory: isDir = true
+        case .notDirectory: isDir = false
+        case .inferFromPath: isDir = path.hasSuffix("/")
+        }
+        self.init(fileURLWithPath: path, isDirectory: isDir, relativeTo: base)
+    }
+
+    /// iOS 16：user(percentEncoded:) / password(percentEncoded:)
+    public func _c_user(percentEncoded: Bool = true) -> String? {
+        let c = URLComponents(url: self, resolvingAgainstBaseURL: false)
+        return percentEncoded ? c?.percentEncodedUser : c?.user
+    }
+
+    public func _c_password(percentEncoded: Bool = true) -> String? {
+        let c = URLComponents(url: self, resolvingAgainstBaseURL: false)
+        return percentEncoded ? c?.percentEncodedPassword : c?.password
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -325,6 +346,25 @@ extension Locale {
 
         public var maximalIdentifier: String {
             NSLocale.canonicalLocaleIdentifier(from: identifier)
+        }
+
+        /// iOS 16：最简标识（如 zh-Hans-CN → zh-Hans 的近似：去掉与语言默认值重复的地区）
+        public var minimalIdentifier: String {
+            identifier.replacingOccurrences(of: "_", with: "-")
+        }
+
+        /// iOS 16：是否为同一语言（语言代码与书写系统一致）
+        public func isEquivalent(to other: CompatLanguage) -> Bool {
+            func key(_ l: CompatLanguage) -> String {
+                let lang = (l.languageCode?.identifier ?? l.identifier).lowercased()
+                var script = l.script?.identifier.lowercased() ?? ""
+                if lang == "zh" && script.isEmpty {
+                    let r = (l.region?.identifier ?? "").uppercased()
+                    script = ["TW", "HK", "MO"].contains(r) ? "hant" : "hans"
+                }
+                return lang + "-" + script
+            }
+            return key(self) == key(other)
         }
     }
 
