@@ -26,7 +26,7 @@ private final class CompatTapTracker {
     var swiftUIFailed = false
     var recognized = false
     var tracking = false   // 从按下到延迟检查结束，期间记录识别器状态
-    var inScroll = false   // 触点到宿主视图之间有 SwiftUI 滚动视图（标签栏所在结构）
+    var inScroll = false   // 触点到宿主视图之间有 SwiftUI 横向滚动条（标签栏所在结构）
     var notes = 0
 }
 
@@ -169,7 +169,11 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
             t.inScroll = false
             var v = touch.view
             while let c = v, c !== t.host {
-                if NSStringFromClass(type(of: c)) == "SwiftUI.HostingScrollView" { t.inScroll = true; break }
+                // 只看横向滚动条（标签栏）；竖向的聊天列表等不做标签组检查，避免每次点击都构建无障碍树
+                if let sv = c as? UIScrollView, NSStringFromClass(type(of: c)) == "SwiftUI.HostingScrollView",
+                   sv.contentSize.width > sv.bounds.width + 1, sv.contentSize.height <= sv.bounds.height + 1 {
+                    t.inScroll = true; break
+                }
                 v = c.superview
             }
         }
