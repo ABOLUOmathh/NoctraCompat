@@ -115,6 +115,9 @@ open class CompatLanguageAvailability: @unchecked Sendable {
 
     public init() {}
 
+    /// iOS 26：按翻译策略查询（兼容层只有一种引擎）
+    public init(preferredStrategy: CompatTranslationSession.Strategy) {}
+
     open var supportedLanguages: [Locale.Language] {
         get async {
             Task.detached(priority: .utility) {
@@ -207,13 +210,98 @@ open class CompatTranslationSession: @unchecked Sendable {
         self.targetLanguage = target
     }
 
+    /// cancel() 之后的翻译请求一律抛出 alreadyCancelled（与系统行为一致）
+    private var _cancelled = false
+
     open func translate(_ string: String) async throws -> Response {
-        try await CompatTranslationEngine.shared.translate(
+        if _cancelled { throw CompatTranslationErrorStruct.alreadyCancelled }
+        return try await CompatTranslationEngine.shared.translate(
             string,
             source: sourceLanguage,
             target: targetLanguage ?? _compatDefaultTargetLanguage()
         )
     }
+
+    /// iOS 18：批量翻译。逐条调用单句翻译，保留每条的 clientIdentifier 以便调用方对应回原文
+    open func translations(from batch: [Request]) async throws -> [Response] {
+        var out: [Response] = []
+        out.reserveCapacity(batch.count)
+        for req in batch {
+            if _cancelled { throw CompatTranslationErrorStruct.alreadyCancelled }
+            let r = try await translate(req.sourceText)
+            out.append(Response(sourceLanguage: r.sourceLanguage, targetLanguage: r.targetLanguage,
+                                sourceText: r.sourceText, targetText: r.targetText,
+                                clientIdentifier: req.clientIdentifier))
+        }
+        return out
+    }
+
+    /// iOS 18：预先下载语言包。兼容层走在线引擎，无需下载，只做预热
+    open func prepareTranslation() async throws {
+        if _cancelled { throw CompatTranslationErrorStruct.alreadyCancelled }
+        await CompatTranslationEngine.shared.prewarm()
+    }
+
+    /// iOS 18：取消会话
+    open func cancel() { _cancelled = true }
+}
+
+extension CompatTranslationSession {
+    /// iOS 18：批量翻译的单条请求
+    public struct Request: Sendable, Hashable {
+        public var sourceText: String
+        public var clientIdentifier: String?
+        public init(sourceText: String, clientIdentifier: String? = nil) {
+            self.sourceText = sourceText
+            self.clientIdentifier = clientIdentifier
+        }
+    }
+
+    /// iOS 26：翻译策略（兼容层只有一种引擎，策略仅作记录）
+    public struct Strategy: Sendable, Hashable {
+        let raw: Int
+        public static var highFidelity: Strategy { Strategy(raw: 0) }
+        public static var lowLatency: Strategy { Strategy(raw: 1) }
+    }
+
+    /// iOS 26：使用已安装语言创建会话
+    public convenience init(installedSource: Locale.Language, target: Locale.Language? = nil) {
+        self.init(source: installedSource, target: target)
+    }
+
+    public convenience init(installedSource: Locale.Language, target: Locale.Language? = nil, preferredStrategy: Strategy) {
+        self.init(source: installedSource, target: target)
+    }
+}
+
+extension CompatTranslationSession.Configuration {
+    /// iOS 26：带翻译策略的配置
+    public init(source: Locale.Language? = nil, target: Locale.Language? = nil, preferredStrategy: CompatTranslationSession.Strategy) {
+        self.init(source: source, target: target)
+    }
+}
+
+/// iOS 18 Translation.TranslationError（结构体，按静态成员与 ~= 匹配）
+public struct CompatTranslationErrorStruct: Error, LocalizedError, CustomStringConvertible, Sendable, Equatable {
+    let code: Int
+    public static var unsupportedSourceLanguage: Self { Self(code: 1) }
+    public static var unsupportedTargetLanguage: Self { Self(code: 2) }
+    public static var unsupportedLanguagePairing: Self { Self(code: 3) }
+    public static var unableToIdentifyLanguage: Self { Self(code: 4) }
+    public static var internalError: Self { Self(code: 5) }
+    public static var nothingToTranslate: Self { Self(code: 6) }
+    public static var alreadyCancelled: Self { Self(code: 7) }
+    public static var notInstalled: Self { Self(code: 8) }
+
+    public static func ~= (lhs: Self, rhs: any Error) -> Bool {
+        (rhs as? Self)?.code == lhs.code
+    }
+
+    public var description: String {
+        ["", "unsupportedSourceLanguage", "unsupportedTargetLanguage", "unsupportedLanguagePairing",
+         "unableToIdentifyLanguage", "internalError", "nothingToTranslate", "alreadyCancelled", "notInstalled"][max(0, min(code, 8))]
+    }
+    public var errorDescription: String? { "TranslationError." + description }
 }
 
 // ----------------------------------------------------------------------------

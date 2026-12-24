@@ -574,6 +574,8 @@ extension View {
     public func _c_menuActionDismissBehavior(_ behavior: CompatMenuActionDismissBehavior) -> some View { self }
     public func _c_hoverEffect<E: CompatCustomHoverEffect>(_ effect: E, isEnabled: Bool = true) -> some View { self }
     public func _c_focusEffectDisabled(_ disabled: Bool = true) -> some View { self }
+    /// iOS 17：iPad 指针悬停效果开关，iPhone 上无效果
+    public func _c_hoverEffectDisabled(_ disabled: Bool = true) -> some View { self }
     @ViewBuilder
     public func _c_labelsVisibility(_ visibility: Visibility) -> some View {
         if visibility == .hidden { self.labelsHidden() } else { self }

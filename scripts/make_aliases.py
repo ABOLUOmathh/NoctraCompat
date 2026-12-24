@@ -10,6 +10,14 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    # SenPlayer：iOS 18 TranslationError 结构体；iOS 17 Core Data 分阶段迁移（Swift 扩展构造器归属 CoreData）
+    ("NoctraCompat.CompatTranslationErrorStruct", "Translation.TranslationError"),
+    ("NoctraCompat.CompatNSCustomMigrationStage.__allocating_init(migratingFrom", "(extension in CoreData):__C.NSCustomMigrationStage.__allocating_init(migratingFrom"),
+    ("NoctraCompat.CompatNSStagedMigrationManager.__allocating_init(", "(extension in CoreData):__C.NSStagedMigrationManager.__allocating_init("),
+    ("NoctraCompat.CompatNSManagedObjectModelReference", "__C.NSManagedObjectModelReference"),
+    ("NoctraCompat.CompatNSCustomMigrationStage", "__C.NSCustomMigrationStage"),
+    ("NoctraCompat.CompatNSStagedMigrationManager", "__C.NSStagedMigrationManager"),
+    ("NoctraCompat.CompatNSMigrationStage", "__C.NSMigrationStage"),
     # iOS 18 Foundation 日期格式（CompatFormat18.swift）
     ("NoctraCompat.CompatAnchoredRelativeFormatStyle", "Foundation.Date.AnchoredRelativeFormatStyle"),
     ("NoctraCompat.CompatDateFormatStyleAttributed", "Foundation.Date.FormatStyle.Attributed"),
@@ -199,6 +207,7 @@ NAME_FIXUPS = [
     ("_c_onChange2", "onChange"),
     ("_c_onChange0", "onChange"),
     ("NoctraCompat._c_withAnimation", "SwiftUI.withAnimation"),
+    ("(extension in NoctraCompat):StoreKit.Transaction._c_storefront", "StoreKit.Transaction.storefront"),
     ("(extension in NoctraCompat):SwiftUI.View._c_translationTask", "(extension in _Translation_SwiftUI):SwiftUI.View.translationTask"),
     ("._c_", "."),
     ("(extension in NoctraCompat):SwiftUI.", "(extension in SwiftUI):SwiftUI."),

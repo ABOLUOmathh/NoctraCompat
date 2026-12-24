@@ -312,3 +312,13 @@ bool swift_task_isCurrentExecutor(void *identity, uintptr_t implementation) {
     }
     return false;
 }
+
+// ============================================================================
+// iOS 17 Core Data 分阶段迁移：选项键常量；versionChecksum 与选项过滤在 CompatCoreDataStaged17.swift
+// ============================================================================
+#include <CoreFoundation/CoreFoundation.h>
+__attribute__((used, visibility("default")))
+const CFStringRef NSPersistentStoreStagedMigrationManagerOptionKey = CFSTR("NSPersistentStoreStagedMigrationManagerOptionKey");
+
+extern void ios16compat_install_coredata17(void);
+__attribute__((constructor)) static void install_coredata17(void) { ios16compat_install_coredata17(); }
