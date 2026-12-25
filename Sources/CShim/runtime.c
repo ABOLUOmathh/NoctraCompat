@@ -1638,32 +1638,77 @@ static void compat_install_dismiss_defer(void) {
 // 返回值 Optional<CGSize> 按 Swift 约定放在 x0(宽) x1(高) x2(0=有值)；参数 x0..x3 为建议宽高与“未指定”标记，
 // x4 uiView、x5 context、x6 Self 元数据、x7 见证表，self 在 x20。
 // ----------------------------------------------------------------------------
-typedef struct { uint64_t w, h; uint8_t none; } compat_stf_ret;
-typedef compat_stf_ret (__attribute__((swiftcall)) *compat_stf_fn)(uint64_t, uint8_t, uint64_t, uint8_t,
-    void *, void *, void *, void *, void *__attribute__((swift_self)));
-static compat_stf_fn g_orig_composer_stf;
+// 寄存器保存区：x0..x7 与 x20（self），以及原函数返回的 x0..x2
+typedef struct { uint64_t r[9]; } compat_stf_args;
+typedef struct { uint64_t x0, x1, x2; } compat_stf_out;
+__attribute__((visibility("hidden"))) void *g_orig_composer_stf;
 static int g_composer_fit_notes;
+
+// 按保存的寄存器调用原函数（Swift 约定：self 放回 x20）
+__attribute__((naked, used, visibility("hidden")))
+void compat_call_stf(void *fn, const compat_stf_args *a, compat_stf_out *o) {
+    __asm__ volatile(
+        "stp x29, x30, [sp, #-32]!\n"
+        "mov x29, sp\n"
+        "stp x20, x19, [sp, #16]\n"
+        "mov x19, x2\n"
+        "mov x16, x0\n"
+        "mov x17, x1\n"
+        "ldr x20, [x17, #64]\n"
+        "ldp x0, x1, [x17, #0]\n"
+        "ldp x2, x3, [x17, #16]\n"
+        "ldp x4, x5, [x17, #32]\n"
+        "ldp x6, x7, [x17, #48]\n"
+        "blr x16\n"
+        "stp x0, x1, [x19]\n"
+        "str x2, [x19, #16]\n"
+        "ldp x20, x19, [sp, #16]\n"
+        "ldp x29, x30, [sp], #32\n"
+        "ret\n");
+}
 
 static double compat_bits_to_d(uint64_t b) { double d; memcpy(&d, &b, sizeof d); return d; }
 
-static compat_stf_ret __attribute__((swiftcall)) compat_composer_stf(uint64_t w, uint8_t wn, uint64_t h, uint8_t hn,
-    void *view, void *ctx, void *meta, void *wt, void *self __attribute__((swift_self))) {
-    compat_stf_ret r = g_orig_composer_stf(w, wn, h, hn, view, ctx, meta, wt, self);
-    if (r.none || (hn & 1)) return r;
-    double ph = compat_bits_to_d(h), rh = compat_bits_to_d(r.h);
-    if (!(ph > 0) || ph > 1e7 || rh != ph) return r;          // 只处理“有限建议高度且被原样撑满”
-    compat_stf_ret n = g_orig_composer_stf(w, wn, 0, 1, view, ctx, meta, wt, self);
-    if (n.none) return r;
-    double nh = compat_bits_to_d(n.h);
-    if (!(nh > 0) || nh >= rh - 0.5) return r;
-    r.h = n.h;
+__attribute__((used, visibility("hidden")))
+void compat_composer_stf_c(const compat_stf_args *a, compat_stf_out *o) {
+    compat_call_stf(g_orig_composer_stf, a, o);
+    if ((o->x2 & 0xff) || (a->r[3] & 1)) return;              // 返回为空，或建议高度未指定
+    double ph = compat_bits_to_d(a->r[2]), rh = compat_bits_to_d(o->x1);
+    if (!(ph > 0) || ph > 1e7 || rh != ph) return;              // 只处理“有限建议高度且被原样撑满”
+    compat_stf_args b = *a;
+    b.r[2] = 0; b.r[3] = 1;                                      // 不指定高度，取内容高度
+    compat_stf_out n;
+    compat_call_stf(g_orig_composer_stf, &b, &n);
+    if (n.x2 & 0xff) return;
+    double nh = compat_bits_to_d(n.x1);
+    if (!(nh > 0) || nh >= rh - 0.5) return;
+    o->x1 = n.x1;
     if (g_composer_fit_notes < 3) {
         g_composer_fit_notes++;
         char line[160];
         snprintf(line, sizeof line, "[iOS16Compat] 输入框高度按内容返回：建议 %.0f → %.0f", ph, nh);
         ios16compat_note(line);
     }
-    return r;
+}
+
+// 见证表里填入的入口：保存 x0..x7、x20，交给上面的 C 逻辑，再把结果放回 x0..x2
+__attribute__((naked, used, visibility("hidden")))
+void compat_composer_stf(void) {
+    __asm__ volatile(
+        "stp x29, x30, [sp, #-112]!\n"
+        "mov x29, sp\n"
+        "stp x0, x1, [sp, #16]\n"
+        "stp x2, x3, [sp, #32]\n"
+        "stp x4, x5, [sp, #48]\n"
+        "stp x6, x7, [sp, #64]\n"
+        "str x20, [sp, #80]\n"
+        "add x0, sp, #16\n"
+        "add x1, sp, #88\n"
+        "bl _compat_composer_stf_c\n"
+        "ldp x0, x1, [sp, #88]\n"
+        "ldr x2, [sp, #104]\n"
+        "ldp x29, x30, [sp], #112\n"
+        "ret\n");
 }
 
 static void compat_install_composer_fit(void *unused) {
@@ -1692,7 +1737,7 @@ static void compat_install_composer_fit(void *unused) {
     if (!dladdr(old, &info) || !info.dli_fname || !strstr(info.dli_fname, "ChatGPT.framework/ChatGPT")) {
         ios16compat_note("[iOS16Compat] 输入框高度修正：见证表项不在 ChatGPT 框架内，未启用"); return;
     }
-    g_orig_composer_stf = (compat_stf_fn)wt[slot];
+    g_orig_composer_stf = wt[slot];
     wt[slot] = (void *)compat_composer_stf;
     char line[128];
     snprintf(line, sizeof line, "[iOS16Compat] 输入框高度修正已启用（见证表第 %zu 项）", slot);
