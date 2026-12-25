@@ -441,3 +441,31 @@ __attribute__((constructor))
 static void compat_schedule_vc_valid(void) {
     dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_vc_valid);
 }
+
+// ----------------------------------------------------------------------------
+// “管理”等按钮打开 app-settings:（本应用设置页）。巨魔安装的应用在系统设置里没有自己的页面，
+// iOS 16 会落到设置首页。改为打开“隐私与安全性”，至少能直接管理日历/照片/麦克风等权限。
+// 实测 App-prefs:Privacy 在 iOS 16.3.1 上从应用内可打开。
+// ----------------------------------------------------------------------------
+static IMP compat_orig_openurl;
+static void compat_openurl(id self, SEL _cmd, id url, id options, id completion) {
+    id s = url ? ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString")) : nil;
+    const char *c = s ? ((const char *(*)(id, SEL))objc_msgSend)(s, sel_registerName("UTF8String")) : NULL;
+    if (c && strcmp(c, "app-settings:") == 0) {
+        id ns = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "App-prefs:Privacy");
+        id nu = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("NSURL"), sel_registerName("URLWithString:"), ns);
+        if (nu) { url = nu; ios16compat_note("[iOS16Compat] app-settings: 改为打开 隐私与安全性"); }
+    }
+    ((void (*)(id, SEL, id, id, id))compat_orig_openurl)(self, _cmd, url, options, completion);
+}
+static void compat_install_openurl(void *unused) {
+    (void)unused;
+    Class app = objc_getClass("UIApplication");
+    Method m = app ? class_getInstanceMethod(app, sel_registerName("openURL:options:completionHandler:")) : NULL;
+    if (!m || compat_orig_openurl) return;
+    compat_orig_openurl = method_setImplementation(m, (IMP)compat_openurl);
+}
+__attribute__((constructor))
+static void compat_schedule_openurl(void) {
+    dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_openurl);
+}
