@@ -1591,7 +1591,28 @@ static void compat_dismiss_finish(compat_dismiss_ctx *c, int call) {
 static void compat_dismiss_retry(void *ctx) {
     compat_dismiss_ctx *c = (compat_dismiss_ctx *)ctx;
     id presented = ((id (*)(id, SEL))objc_msgSend)(c->vc, sel_registerName("presentedViewController"));
-    if (c->hadPresented && !presented) { compat_dismiss_finish(c, 0); return; }   // 要关的页面已经没了
+    if (c->hadPresented && !presented) {
+        // 要关的上层页面已经没了。iOS 16 的 SwiftUI 关闭“全屏覆盖页 + 其上的弹出页”时，会先关上层弹出页，
+        // 紧接着（上层还在关闭动画中）再对覆盖页调一次 dismiss 想关掉它自己；这第二次被延后到这里时
+        // 上层已消失，若直接丢弃，覆盖页就残留（登录成功后停在只有 ChatGPT 标志的登录页）。
+        // 这里对仍在显示、且没有在关闭的 SwiftUI 弹出页执行关闭自己。开关 compat_off_dismisschain.flag。
+        id presenting = ((id (*)(id, SEL))objc_msgSend)(c->vc, sel_registerName("presentingViewController"));
+        char path[1024];
+        snprintf(path, sizeof path, "%s/Documents/compat_off_dismisschain.flag", getenv("HOME") ?: "");
+        if (presenting && strstr(object_getClassName(c->vc), "PresentationHostingController")
+            && !compat_vc_transitioning(presenting) && access(path, F_OK) != 0) {
+            char line[256];
+            snprintf(line, sizeof line, "[iOS16Compat] 延后的关闭：上层已关，改为关闭弹出页自身（等待 %d 次）: %s", c->tries, object_getClassName(c->vc));
+            ios16compat_note(line);
+            ((void (*)(id, SEL, BOOL, id))g_orig_vc_dismiss)(presenting, g_sel_vc_dismiss, (BOOL)c->animated, (id)c->completion);
+            if (c->completion) Block_release(c->completion);
+            CFRelease((CFTypeRef)c->vc);
+            free(c);
+            return;
+        }
+        compat_dismiss_finish(c, 0);
+        return;
+    }
     if (compat_vc_transitioning(c->vc) && ++c->tries < 12) {
         dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), c, compat_dismiss_retry);
         return;
@@ -1633,6 +1654,9 @@ static void compat_vc_dismiss(id self, SEL _cmd, BOOL animated, id completion) {
             CFRetain((CFTypeRef)self);
             c->vc = self; c->animated = animated; c->completion = completion ? Block_copy((void *)completion) : NULL;
             c->hadPresented = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("presentedViewController")) != nil;
+            char line[200];
+            snprintf(line, sizeof line, "[iOS16Compat] 关闭撞上转场，延后: 调用者 %.80s 有上层=%d", object_getClassName(self), c->hadPresented);
+            ios16compat_note(line);
             dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), c, compat_dismiss_retry);
             return;
         }
