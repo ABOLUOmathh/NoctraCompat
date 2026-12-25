@@ -948,13 +948,32 @@ extension View {
 // ----------------------------------------------------------------------------
 struct Compat_TabBarVisibility: View {
     let hidden: Bool
+    @State private var token = UUID()
 
     var body: some View {
         Color.clear
-            .onAppear { Compat_TabBarVisibility.apply(hidden) }
+            .onAppear { Compat_TabBarVisibility.request(token, hidden) }
             // 同一页面里在 .visible / .hidden 之间切换（进入播放时）不会重新 onAppear，要跟着值变化
-            .onChange(of: hidden) { Compat_TabBarVisibility.apply($0) }
-            .onDisappear { if hidden { Compat_TabBarVisibility.apply(false) } }
+            .onChange(of: hidden) { Compat_TabBarVisibility.request(token, $0) }
+            .onDisappear { Compat_TabBarVisibility.withdraw(token) }
+    }
+
+    // 原生 iOS 16 由最上层页面决定底部栏；这里按页面登记要求，以最后出现且仍在的那条为准。
+    // F9 日志：详情页（隐藏）→ 推入播放页（隐藏）→ 详情页被盖住触发 onDisappear 把底部栏改回显示。
+    private static var requests: [(token: UUID, hidden: Bool)] = []
+
+    static func request(_ token: UUID, _ hide: Bool) {
+        if let i = requests.firstIndex(where: { $0.token == token }) {
+            requests[i].hidden = hide
+        } else {
+            requests.append((token, hide))
+        }
+        apply(requests.last?.hidden ?? false)
+    }
+
+    static func withdraw(_ token: UUID) {
+        requests.removeAll { $0.token == token }
+        apply(requests.last?.hidden ?? false)
     }
 
     /// 最近一次请求的状态；转屏、布局后 UIKit 可能把底部栏重新显示，隐藏期间延时补设几次
@@ -964,7 +983,7 @@ struct Compat_TabBarVisibility: View {
         DispatchQueue.main.async {
             wantHidden = hide
             let n = setHidden(hide)
-            CompatLog15.write("[iOS15Compat] 底部栏: 隐藏=\(hide ? 1 : 0) 找到=\(n)")
+            CompatLog15.write("[iOS15Compat] 底部栏: 隐藏=\(hide ? 1 : 0) 找到=\(n) 要求数=\(requests.count)")
             guard hide else { return }
             for delay in [0.3, 1.0, 2.5] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {

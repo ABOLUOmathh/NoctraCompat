@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Darwin
 import ObjectiveC
+import QuartzCore
 
 // ============================================================================
 // libswiftObservation.dylib 兼容实现（iOS 17+ -> iOS 15.0+）
@@ -293,14 +294,15 @@ private final class CompatObservationStorage: @unchecked Sendable {
         lock.unlock()
     }
 
-    func notifyChange(_ keyPath: AnyKeyPath) {
+    @discardableResult
+    func notifyChange(_ keyPath: AnyKeyPath) -> Int {
         lock.lock()
         // 取走即清空：界面重新计算时会再次登记
         let pending = readers.removeValue(forKey: keyPath)
         lock.unlock()
         let isBool = type(of: keyPath).valueType == Bool.self
         if isBool { CompatLog15.write("[iOS15Compat] 观察变化 \(CompatLog15.name(keyPath)) 登记界面=\(pending?.count ?? 0)") }
-        guard let pending = pending, !pending.isEmpty else { return }
+        guard let pending = pending, !pending.isEmpty else { return 0 }
         // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行
         DispatchQueue.main.async {
             guard let api = CompatGraphAPI.shared else { return }
@@ -317,6 +319,7 @@ private final class CompatObservationStorage: @unchecked Sendable {
             for host in hosts { CompatGraphHosts.requestLayout(host: host) }
             if isBool { CompatLog15.write("[iOS15Compat]   → 失效 \(pending.count) 个界面，刷新宿主 \(hosts.count) 个") }
         }
+        return pending.count
     }
 }
 
@@ -345,7 +348,10 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
-        storage.notifyChange(keyPath)
+        let readers = storage.notifyChange(keyPath)
+        if readers == 0, Member.self == Bool.self, let value = subject[keyPath: keyPath] as? Bool {
+            CompatStuckPresentation.changed(ObjectIdentifier(storage), keyPath, value)
+        }
     }
 
     public func withMutation<Subject: CompatObservable, Member, T>(
@@ -429,5 +435,77 @@ private enum CompatGraphHosts {
         }
         hostingClasses[ObjectIdentifier(type)] = result
         return result
+    }
+}
+
+
+// ----------------------------------------------------------------------------
+// 弹出页开关的保险（SenPlayer 解锁 PRO 页关不掉）：
+// F9 日志显示设置对象的 showPurchaseView 变 true / false 时“登记界面=0”，没有界面跟着重算；
+// 页面靠别的途径弹出，但改回 false 后没有任何东西去关它（X 调 presentationMode.dismiss() 只写回开关）。
+// 这里只在“无界面读取的布尔属性”上生效：变 true 后 0.8 秒内新弹出的页面记为它的页面；
+// 之后它变回 false 且仍无界面响应、0.5 秒后该页面还在，就由 UIKit 关闭这个页面。
+// ----------------------------------------------------------------------------
+enum CompatStuckPresentation {
+    private struct Key: Hashable { let object: ObjectIdentifier; let keyPath: AnyKeyPath }
+    private final class WeakVC { weak var vc: UIViewController?; init(_ v: UIViewController) { vc = v } }
+    private static var owners: [Key: WeakVC] = [:]
+
+    /// 每个开关的翻转次数：频繁翻转的（加载中、刮削中之类）不是弹出页开关，一律不管
+    private static var toggles: [Key: Int] = [:]
+    /// 最近变为 true 的无界面开关与时间，用来判断新弹出的页面归谁
+    private static var recentTrue: [(key: Key, time: CFTimeInterval)] = []
+    private static let maxToggles = 6
+
+    static func changed(_ object: ObjectIdentifier, _ keyPath: AnyKeyPath, _ value: Bool) {
+        let key = Key(object: object, keyPath: keyPath)
+        // 主线程上当场记下“变化前最上层的弹出页”：应用可能在同一轮里就弹出页面
+        let beforeKnown = value && Thread.isMainThread
+        let before: UIViewController? = beforeKnown ? topPresented() : nil
+        DispatchQueue.main.async {
+            let n = (toggles[key] ?? 0) + 1
+            toggles[key] = n
+            if n > maxToggles { owners[key] = nil; return }
+            if value {
+                let now = CACurrentMediaTime()
+                recentTrue.removeAll { now - $0.time > 1.5 }
+                recentTrue.append((key, now))
+                let before = beforeKnown ? before : topPresented()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    guard let top = topPresented(), top !== before else { return }
+                    // 同一时间窗口内只有这一个开关变为 true，才把新页面记在它名下
+                    let t = CACurrentMediaTime()
+                    let others = recentTrue.filter { t - $0.time < 1.5 && $0.key != key }
+                    guard others.isEmpty, (toggles[key] ?? 0) <= maxToggles else {
+                        CompatLog15.write("[iOS15Compat] 弹出页归属不明确，跳过: \(CompatLog15.name(keyPath)) 同时变化=\(others.count)")
+                        return
+                    }
+                    owners[key] = WeakVC(top)
+                    CompatLog15.write("[iOS15Compat] 弹出页登记: \(CompatLog15.name(keyPath)) → \(type(of: top))")
+                }
+            } else if let vc = owners.removeValue(forKey: key)?.vc {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    guard let presenter = vc.presentingViewController, !vc.isBeingDismissed, vc.view.window != nil else {
+                        CompatLog15.write("[iOS15Compat] 弹出页开关已关，页面已自行关闭: \(CompatLog15.name(keyPath))")
+                        return
+                    }
+                    CompatLog15.write("[iOS15Compat] 弹出页开关已关但页面仍在，改由 UIKit 关闭: \(type(of: vc))")
+                    presenter.dismiss(animated: true)
+                }
+            }
+        }
+    }
+
+    private static func topPresented() -> UIViewController? {
+        var top: UIViewController?
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            for window in ws.windows where window.isKeyWindow {
+                var vc = window.rootViewController?.presentedViewController
+                while let next = vc?.presentedViewController, !next.isBeingDismissed { vc = next }
+                top = vc
+            }
+        }
+        return top
     }
 }
