@@ -101,35 +101,102 @@ private final class _CompatUncheckedSendable<T>: @unchecked Sendable {
 // iOS 17 会在添加小组件时用实体查询的 defaultResult() 填好参数，并允许长按编辑。
 // iOS 16 的 StaticConfiguration 两者都没有，因此在取画面前把仍为空的实体参数补成默认项；
 // 应用没有给出默认项时，取建议列表的第一项。每次都重新查询，应用内改动预设后会跟随更新。
+// 多槽位（打包时 --widget-slots N）：小组件扩展被复制成 N 份，Info.plist 写入 CompatWidgetSlot=0…N-1。
+// 第 k 份里每个 AppIntentConfiguration 固定取建议列表第 k 项，没有第 k 项的尺寸从添加列表隐藏，
+// 名称后加预设名。这样 iOS 16 虽然不能长按编辑，也能在添加时挑选不同预设。
+enum CompatWidgetSlot {
+    static let index: Int? = {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CompatWidgetSlot")
+        if let n = v as? Int { return n }
+        if let s = v as? String { return Int(s) }
+        return nil
+    }()
+
+    struct Info { var available: Bool; var title: String? }
+    // 同一 Widget.body 里先构造 AppIntentConfiguration，再依次套修饰，因此记录最近一次的结果即可
+    static var last: Info?
+    private static var cache: [ObjectIdentifier: Info] = [:]
+    private static let lock = NSLock()
+
+    static func info<I: AppIntent>(for type: I.Type, slot: Int) -> Info {
+        let key = ObjectIdentifier(type)
+        lock.lock(); if let c = cache[key] { lock.unlock(); return c }; lock.unlock()
+        let box = _CompatUncheckedSendable(_CompatInfoBox())
+        let sem = DispatchSemaphore(value: 0)
+        Task.detached {
+            let intent = I()
+            for child in Mirror(reflecting: intent).children {
+                if let p = child.value as? any _CompatDefaultableParameter,
+                   let r = await p._compatSlotProbe(slot) {
+                    box.value.info = r
+                    break
+                }
+            }
+            sem.signal()
+        }
+        // 查询若被主线程卡住则超时，按“可用、无名称”处理，不影响小组件本身
+        let result: Info
+        if sem.wait(timeout: .now() + 2) == .timedOut {
+            result = Info(available: true, title: nil)
+        } else {
+            result = box.value.info ?? Info(available: true, title: nil)
+            lock.lock(); cache[key] = result; lock.unlock()
+        }
+        return result
+    }
+}
+
+private final class _CompatInfoBox { var info: CompatWidgetSlot.Info? }
+
 private protocol _CompatDefaultableValue {
     var _compatIsEmpty: Bool { get }
     static func _compatDefault() async -> Self?
+    static func _compatSlotProbe(_ slot: Int) async -> CompatWidgetSlot.Info?
 }
 
 extension Optional: _CompatDefaultableValue where Wrapped: AppEntity {
     fileprivate var _compatIsEmpty: Bool { if case .none = self { return true } else { return false } }
 
+    private static func _compatSuggested() async -> [Wrapped]? {
+        guard let result = try? await Wrapped.defaultQuery.suggestedEntities() else { return nil }
+        return (result as Any) as? [Wrapped]
+    }
+
     fileprivate static func _compatDefault() async -> Wrapped?? {
+        if let slot = CompatWidgetSlot.index, let list = await _compatSuggested(), slot < list.count {
+            return .some(.some(list[slot]))
+        }
         let query = Wrapped.defaultQuery
         if let value = await query.defaultResult(), let entity = (value as Any) as? Wrapped {
             return .some(.some(entity))
         }
-        if let result = try? await query.suggestedEntities(),
-           let entity = ((result as Any) as? [Wrapped])?.first {
+        if let entity = await _compatSuggested()?.first {
             return .some(.some(entity))
         }
         return nil
+    }
+
+    fileprivate static func _compatSlotProbe(_ slot: Int) async -> CompatWidgetSlot.Info? {
+        guard let list = await _compatSuggested() else { return nil }
+        guard slot < list.count else { return CompatWidgetSlot.Info(available: false, title: nil) }
+        let title = String(localized: list[slot].displayRepresentation.title)
+        return CompatWidgetSlot.Info(available: true, title: title.isEmpty ? nil : title)
     }
 }
 
 private protocol _CompatDefaultableParameter {
     func _compatFillDefault() async
+    func _compatSlotProbe(_ slot: Int) async -> CompatWidgetSlot.Info?
 }
 
 extension IntentParameter: _CompatDefaultableParameter where Value: _CompatDefaultableValue {
     fileprivate func _compatFillDefault() async {
         guard wrappedValue._compatIsEmpty, let value = await Value._compatDefault() else { return }
         wrappedValue = value
+    }
+
+    fileprivate func _compatSlotProbe(_ slot: Int) async -> CompatWidgetSlot.Info? {
+        await Value._compatSlotProbe(slot)
     }
 }
 
@@ -184,6 +251,9 @@ public struct CompatAppIntentConfiguration<Intent: CompatWidgetConfigurationInte
         provider: Provider,
         @ViewBuilder content: @escaping (Provider.Entry) -> Content
     ) where Provider.Intent == Intent {
+        if let slot = CompatWidgetSlot.index {
+            CompatWidgetSlot.last = CompatWidgetSlot.info(for: Intent.self, slot: slot)
+        }
         self._inner = StaticConfiguration(
             kind: kind,
             provider: _CompatStaticBridgeProvider(provider: provider),
@@ -193,6 +263,23 @@ public struct CompatAppIntentConfiguration<Intent: CompatWidgetConfigurationInte
 
     public var body: some WidgetConfiguration {
         _inner
+    }
+}
+
+// 打包工具把原生 supportedFamilies / configurationDisplayName 原地改名指向这两个实现（仅 Rex 打包时启用）。
+// 非多槽位时行为与原生相同。
+extension WidgetConfiguration {
+    public func _ws(_ families: [WidgetFamily]) -> some WidgetConfiguration {
+        let hide = CompatWidgetSlot.index != nil && CompatWidgetSlot.last?.available == false
+        return self.supportedFamilies(hide ? [] : families)
+    }
+
+    public func _wd(_ key: LocalizedStringKey) -> some WidgetConfiguration {
+        var text = Text(key)
+        if CompatWidgetSlot.index != nil, let t = CompatWidgetSlot.last?.title {
+            text = text + Text(verbatim: " · " + t)
+        }
+        return self.configurationDisplayName(text)
     }
 }
 
