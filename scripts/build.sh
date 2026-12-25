@@ -65,6 +65,18 @@ xcrun --sdk iphoneos swiftc \
   -o "$BUILD/SwiftCompat.o" \
   -whole-module-optimization
 
+# DeclaredAgeRange 替身模块：单独以系统同名模块编译，符号名与 iOS 26 系统框架一致
+xcrun --sdk iphoneos swiftc \
+  -target arm64-apple-ios16.0 \
+  -sdk "$SDK" \
+  -module-name DeclaredAgeRange \
+  -parse-as-library \
+  -enable-library-evolution \
+  -O \
+  -c "$ROOT/Sources/AgeRange/DeclaredAgeRange.swift" \
+  -o "$BUILD/DeclaredAgeRange.o" \
+  -whole-module-optimization
+
 echo "==> [3/5] 自动匹配生成 Apple 符号别名表"
 python3 "$ROOT/scripts/make_aliases.py" \
   "$ROOT/required_symbols.txt" \
@@ -90,6 +102,7 @@ xcrun --sdk iphoneos swiftc \
   "$BUILD/runtime18.o" \
   "$BUILD/diag18.o" \
   "$BUILD/SwiftCompat.o" \
+  "$BUILD/DeclaredAgeRange.o" \
   "$BUILD/fallback.o" \
   -Xlinker -install_name -Xlinker "@rpath/libiOS16Compat.dylib" \
   -Xlinker -weak_framework -Xlinker SwiftUI \
@@ -147,3 +160,10 @@ if miss:
     sys.exit(1)
 print("全部目标符号 100% 导出验证通过!")
 PY
+
+echo "==> DeclaredAgeRange 替身导出核对"
+nm -gU "$BUILD/libiOS16Compat.dylib" | awk '{print $3}' | sort > "$BUILD/exports_sorted.txt"
+sort "$ROOT/scripts/agerange_symbols.txt" > "$BUILD/agerange_need.txt"
+echo "需要 $(wc -l < "$BUILD/agerange_need.txt") 个，已导出 $(comm -12 "$BUILD/agerange_need.txt" "$BUILD/exports_sorted.txt" | wc -l) 个"
+comm -23 "$BUILD/agerange_need.txt" "$BUILD/exports_sorted.txt" | sed 's/^/  未导出: /'
+grep 'DeclaredAgeRange' "$BUILD/exports_sorted.txt" > "$BUILD/agerange_exports.txt" || true
