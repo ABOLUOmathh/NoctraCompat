@@ -1046,10 +1046,44 @@ static id compat_image_config_with_locale(id cls, SEL cmd, id locale) {
     (void)cmd; (void)locale;
     return ((id(*)(id, SEL, id))objc_msgSend)(cls, sel_registerName("configurationWithTraitCollection:"), (id)0);
 }
-__attribute__((constructor)) static void install_image_config_locale(void) {
+// F5 实测（iOS 15.2）仍报找不到该方法，原因未明：这里改为三重保险并记录安装状态——
+// 构造时安装；主线程启动后再装一次；再给 UIImageConfiguration 加 +resolveClassMethod:，
+// 调用时若仍找不到就当场补上。状态写入 Documents/iOS16Compat.log，并附在闪退报告里。
+static char g_imgcfg_state[160];
+static void imgcfg_state(const char *step, int code) {
+    size_t n = strlen(g_imgcfg_state);
+    if (n < sizeof g_imgcfg_state - 24)
+        snprintf(g_imgcfg_state + n, sizeof g_imgcfg_state - n, "%s%s=%d", n ? " " : "imgcfgLocale ", step, code);
+    if (!gCRAnnotations.message) gCRAnnotations.message = (uint64_t)(uintptr_t)g_imgcfg_state;
+    char line[200];
+    snprintf(line, sizeof line, "[iOS15Compat] UIImageConfiguration configurationWithLocale: %s=%d", step, code);
+    compat_log_file(line);
+}
+static int imgcfg_add(void) {
     Class c = objc_getClass("UIImageConfiguration");
-    if (!c) return;
+    if (!c) return -1;
     SEL sel = sel_registerName("configurationWithLocale:");
-    if (class_getClassMethod(c, sel)) return;
-    class_addMethod(object_getClass((id)c), sel, (IMP)compat_image_config_with_locale, "@@:@");
+    Class meta = object_getClass((id)c);
+    if (class_getInstanceMethod(meta, sel)) return 2;          // 已有（系统自带或已补）
+    return class_addMethod(meta, sel, (IMP)compat_image_config_with_locale, "@@:@") ? 1 : 0;
+}
+static BOOL compat_imgcfg_resolve(id cls, SEL cmd, SEL sel) {
+    (void)cls; (void)cmd;
+    if (sel == sel_registerName("configurationWithLocale:")) {
+        int r = imgcfg_add();
+        imgcfg_state("resolve", r);
+        return r > 0;
+    }
+    return NO;
+}
+static void imgcfg_late(void *ctx) { (void)ctx; imgcfg_state("late", imgcfg_add()); }
+__attribute__((constructor)) static void install_image_config_locale(void) {
+    imgcfg_state("init", imgcfg_add());
+    Class c = objc_getClass("UIImageConfiguration");
+    if (c) {
+        // 只在 UIImageConfiguration 自己没有实现 +resolveClassMethod: 时加入（class_addMethod 不覆盖已有实现）
+        int r = class_addMethod(object_getClass((id)c), sel_registerName("resolveClassMethod:"), (IMP)compat_imgcfg_resolve, "c@::") ? 1 : 0;
+        imgcfg_state("resolver", r);
+    }
+    dispatch_async_f(dispatch_get_main_queue(), NULL, imgcfg_late);
 }
