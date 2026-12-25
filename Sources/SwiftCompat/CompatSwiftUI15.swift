@@ -952,6 +952,8 @@ struct Compat_TabBarVisibility: View {
     var body: some View {
         Color.clear
             .onAppear { Compat_TabBarVisibility.apply(hidden) }
+            // 同一页面里在 .visible / .hidden 之间切换（进入播放时）不会重新 onAppear，要跟着值变化
+            .onChange(of: hidden) { Compat_TabBarVisibility.apply($0) }
             .onDisappear { if hidden { Compat_TabBarVisibility.apply(false) } }
     }
 
