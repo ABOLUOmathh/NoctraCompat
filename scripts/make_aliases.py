@@ -318,7 +318,16 @@ def nm_defined(obj_paths):
     return syms
 
 
+# iOS 15 已有协议、后来才新增的要求描述符：绝不能导出占位（运行时会因“要求不属于该协议”直接终止），
+# 打包脚本会把对它们的引用设为弱引用（为空时运行时跳过）
+EXISTING_PROTO_NEW_REQS = {
+    "_$s7SwiftUI14EnvironmentKeyP12_valuesEqualySb5ValueQz_AFtFZTq",
+    "_$s7SwiftUI29UIViewControllerRepresentableP12sizeThatFits_06uiViewD07contextSo6CGSizeVSgAA08ProposedJ4SizeV_0cD4TypeQzAA0cdE7ContextVyxGtFTq",
+}
+
+
 def generate_fallback_asm(missing_syms, out_path: Path):
+    missing_syms = [s for s in missing_syms if s not in EXISTING_PROTO_NEW_REQS]
     lines = [
         "// 极少数未能精确自动别名匹配的符号兜底（触发时写入 iOS16Compat.log）",
         ".section __TEXT,__cstring,cstring_literals",
