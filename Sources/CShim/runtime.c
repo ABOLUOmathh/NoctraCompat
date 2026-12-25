@@ -1035,3 +1035,21 @@ __attribute__((used, visibility("default"))) const CFStringRef kVTRotation_0 = C
 __attribute__((used, visibility("default"))) const CFStringRef kVTRotation_CW90 = CFSTR("CW90");
 __attribute__((used, visibility("default"))) const CFStringRef kVTRotation_180 = CFSTR("180");
 __attribute__((used, visibility("default"))) const CFStringRef kVTRotation_CCW90 = CFSTR("CCW90");
+
+// ============================================================================
+// iOS 17：+[UIImageConfiguration configurationWithLocale:]（SenPlayer 设置页用到；iOS 15/16 没有）。
+// 返回不带额外特征的配置（与传入 nil 区域时系统的结果一致）。移植自 senplayer16。
+// ============================================================================
+#include <objc/runtime.h>
+#include <objc/message.h>
+static id compat_image_config_with_locale(id cls, SEL cmd, id locale) {
+    (void)cmd; (void)locale;
+    return ((id(*)(id, SEL, id))objc_msgSend)(cls, sel_registerName("configurationWithTraitCollection:"), (id)0);
+}
+__attribute__((constructor)) static void install_image_config_locale(void) {
+    Class c = objc_getClass("UIImageConfiguration");
+    if (!c) return;
+    SEL sel = sel_registerName("configurationWithLocale:");
+    if (class_getClassMethod(c, sel)) return;
+    class_addMethod(object_getClass((id)c), sel, (IMP)compat_image_config_with_locale, "@@:@");
+}
