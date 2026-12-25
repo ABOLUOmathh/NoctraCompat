@@ -60,7 +60,8 @@ private enum CompatSurgeEmptyState {
         let vc: AnyClass = UIViewController.self
         let set: @convention(block) (UIViewController, AnyObject?) -> Void = { vc, cfg in
             objc_setAssociatedObject(vc, &configKey, cfg, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            apply(vc, cfg)
+            // 视图控制器的方法只会在主线程被调用
+            MainActor.assumeIsolated { apply(vc, cfg) }
         }
         let get: @convention(block) (UIViewController) -> AnyObject? = { vc in
             objc_getAssociatedObject(vc, &configKey) as AnyObject?
@@ -100,7 +101,7 @@ private enum CompatSurgeEmptyState {
     }
 
     /// 能生成内容视图就显示（iOS 16 的 UIKit 里有未公开的同名配置类），否则只记下配置、不显示
-    static func apply(_ vc: UIViewController, _ cfg: AnyObject?) {
+    @MainActor static func apply(_ vc: UIViewController, _ cfg: AnyObject?) {
         if let old = objc_getAssociatedObject(vc, &viewKey) as? UIView {
             if let tv = vc.view as? UITableView, tv.backgroundView === old { tv.backgroundView = nil }
             else if let cv = vc.view as? UICollectionView, cv.backgroundView === old { cv.backgroundView = nil }
