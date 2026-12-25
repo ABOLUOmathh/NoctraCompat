@@ -1087,3 +1087,76 @@ __attribute__((constructor)) static void install_image_config_locale(void) {
     }
     dispatch_async_f(dispatch_get_main_queue(), NULL, imgcfg_late);
 }
+
+// ----------------------------------------------------------------------------
+// 未实现选择器安全网（移植自 senplayer16）：App 最低按 iOS 18 编译，会不加判断地调用 iOS 15.x–18 才有的系统方法。
+// 系统类（镜像位于 /System 或 /usr）收到它没有实现、也不会自行转发的选择器时，
+// 不再抛 “unrecognized selector” 闪退，而是转给一个空对象：调用无效果，返回 0 / nil / 0.0。
+// 每个“类 + 选择器”首次发生时记一行日志，便于之后补上真正的实现。
+// ----------------------------------------------------------------------------
+static Class g_sink_cls;
+static id g_sink;
+static IMP g_orig_fwd_inst, g_orig_fwd_cls, g_nsobject_fwd_inv_inst, g_nsobject_fwd_inv_cls;
+static volatile int g_sink_logged;
+
+__attribute__((naked)) static void compat_sink_zero(void) {
+    __asm__ volatile("mov x0, #0\n mov x1, #0\n movi d0, #0\n movi d1, #0\n movi d2, #0\n movi d3, #0\n ret");
+}
+
+static BOOL compat_sink_resolve(id self, SEL _cmd, SEL sel) {
+    class_addMethod(g_sink_cls, sel, (IMP)compat_sink_zero, "v@:");
+    return YES;
+}
+
+static int compat_class_is_system(Class c) {
+    const char *img = class_getImageName(c);
+    return img && (strncmp(img, "/System/", 8) == 0 || strncmp(img, "/usr/", 5) == 0);
+}
+
+static id compat_sink_for(id self, SEL sel, int isClass) {
+    Class cls = isClass ? (Class)self : object_getClass(self);
+    if (!cls || !compat_class_is_system(isClass ? (Class)self : cls)) return nil;
+    if (class_respondsToSelector(isClass ? object_getClass(self) : cls, sel)) return nil;
+    // 类自己重写了 forwardInvocation:（如 UIAppearance 代理），说明它会处理，不接管
+    Class metaOrCls = isClass ? object_getClass(self) : cls;
+    IMP fi = class_getMethodImplementation(metaOrCls, sel_registerName("forwardInvocation:"));
+    if (fi != (isClass ? g_nsobject_fwd_inv_cls : g_nsobject_fwd_inv_inst)) return nil;
+    if (g_sink_logged < 300) {
+        __sync_fetch_and_add(&g_sink_logged, 1);
+        char line[400];
+        snprintf(line, sizeof line, "[iOS15Compat] 缺失方法已忽略: %c[%s %s]", isClass ? '+' : '-',
+                 class_getName(isClass ? (Class)self : cls), sel_getName(sel));
+        compat_log_file(line);
+    }
+    return g_sink;
+}
+
+static id compat_fwd_inst(id self, SEL _cmd, SEL sel) {
+    id t = ((id (*)(id, SEL, SEL))g_orig_fwd_inst)(self, _cmd, sel);
+    return t ? t : compat_sink_for(self, sel, 0);
+}
+
+static id compat_fwd_cls(id self, SEL _cmd, SEL sel) {
+    id t = ((id (*)(id, SEL, SEL))g_orig_fwd_cls)(self, _cmd, sel);
+    return t ? t : compat_sink_for(self, sel, 1);
+}
+
+__attribute__((constructor))
+static void compat_install_selector_safety_net(void) {
+    Class ns = objc_getClass("NSObject");
+    if (!ns) return;
+    g_sink_cls = objc_allocateClassPair(ns, "iOS15CompatNilSink", 0);
+    if (!g_sink_cls) return;
+    class_addMethod(object_getClass((id)g_sink_cls), sel_registerName("resolveInstanceMethod:"), (IMP)compat_sink_resolve, "c@::");
+    objc_registerClassPair(g_sink_cls);
+    g_sink = ((id (*)(id, SEL))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)((id)g_sink_cls, sel_registerName("alloc")), sel_registerName("init"));
+    SEL fwd = sel_registerName("forwardingTargetForSelector:");
+    SEL inv = sel_registerName("forwardInvocation:");
+    g_nsobject_fwd_inv_inst = class_getMethodImplementation(ns, inv);
+    g_nsobject_fwd_inv_cls = class_getMethodImplementation(object_getClass((id)ns), inv);
+    Method mi = class_getInstanceMethod(ns, fwd);
+    Method mc = class_getClassMethod(ns, fwd);
+    if (mi) g_orig_fwd_inst = method_setImplementation(mi, (IMP)compat_fwd_inst);
+    if (mc) g_orig_fwd_cls = method_setImplementation(mc, (IMP)compat_fwd_cls);
+}
+
