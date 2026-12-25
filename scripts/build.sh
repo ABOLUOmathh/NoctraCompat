@@ -50,6 +50,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatTabs18.swift"
   "$ROOT/Sources/SwiftCompat/CompatServices18.swift"
   "$ROOT/Sources/SwiftCompat/CompatSceneActivation.swift"
+  "$ROOT/Sources/SwiftCompat/CompatWidgetCenter.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
