@@ -1602,6 +1602,30 @@ static void compat_dismiss_retry(void *ctx) {
     compat_dismiss_finish(c, 1);
 }
 
+typedef struct { id target; int round; } compat_dismiss_watch_ctx;
+static void compat_dismiss_watch(id target, int round);
+static void compat_dismiss_check(void *ctx) {
+    compat_dismiss_watch_ctx *w = (compat_dismiss_watch_ctx *)ctx;
+    id t = w->target; int round = w->round; free(w);
+    id presenting = ((id (*)(id, SEL))objc_msgSend)(t, sel_registerName("presentingViewController"));
+    id still = presenting ? ((id (*)(id, SEL))objc_msgSend)(presenting, sel_registerName("presentedViewController")) : nil;
+    if (still == t && !compat_vc_transitioning(presenting)) {
+        char line[256];
+        snprintf(line, sizeof line, "[iOS16Compat] 页面关闭被忽略，已重新关闭（第 %d 次）: %s", round + 1, object_getClassName(t));
+        ios16compat_note(line);
+        ((void (*)(id, SEL, BOOL, id))g_orig_vc_dismiss)(presenting, g_sel_vc_dismiss, YES, nil);
+        if (round + 1 < 2) compat_dismiss_watch(t, round + 1);
+    }
+    CFRelease((CFTypeRef)t);
+}
+static void compat_dismiss_watch(id target, int round) {
+    compat_dismiss_watch_ctx *w = calloc(1, sizeof *w);
+    if (!w) return;
+    CFRetain((CFTypeRef)target);
+    w->target = target; w->round = round;
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), w, compat_dismiss_check);
+}
+
 static void compat_vc_dismiss(id self, SEL _cmd, BOOL animated, id completion) {
     if (compat_vc_transitioning(self)) {
         compat_dismiss_ctx *c = calloc(1, sizeof *c);
@@ -1613,7 +1637,19 @@ static void compat_vc_dismiss(id self, SEL _cmd, BOOL animated, id completion) {
             return;
         }
     }
+    // 记下这次要关的页面；0.8 秒后它仍在、且没有在关闭，说明 UIKit 把这次关闭忽略了（iOS 16 上密钥/网页登录界面
+    // 收起的同时关闭登录页就会这样，登录已成功但登录页残留）：再关一次，最多 2 次。
+    id target = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("presentedViewController"));
+    if (!target && ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("presentingViewController"))) target = self;
     ((void (*)(id, SEL, BOOL, id))g_orig_vc_dismiss)(self, _cmd, animated, completion);
+    if (target) {
+        if (strstr(object_getClassName(target), "PresentationHostingController")) {
+            char line[200];
+            snprintf(line, sizeof line, "[iOS16Compat] 关闭 SwiftUI 弹出页: 调用者 %.80s", object_getClassName(self));
+            ios16compat_note(line);
+        }
+        compat_dismiss_watch(target, 0);
+    }
 }
 
 __attribute__((constructor))
