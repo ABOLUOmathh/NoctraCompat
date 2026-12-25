@@ -21,6 +21,7 @@ xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -isysroot "$S
 
 echo "==> [2/5] 编译 Swift 兼容层 (arm64-apple-ios15.0, library-evolution)"
 SWIFT_SRCS=(
+  "$ROOT/Sources/SwiftCompat/CompatLog15.swift"
   "$ROOT/Sources/SwiftCompat/CompatObservation.swift"
   "$ROOT/Sources/SwiftCompat/CompatSymbols.swift"
   "$ROOT/Sources/SwiftCompat/CompatFoundationConcurrency.swift"
