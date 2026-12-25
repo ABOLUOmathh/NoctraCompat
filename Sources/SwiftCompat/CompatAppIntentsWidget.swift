@@ -274,12 +274,17 @@ extension WidgetConfiguration {
         return self.supportedFamilies(hide ? [] : families)
     }
 
+    // WidgetKit 要把名称存成固定字符串，拼接的 Text 会触发断言（WS6 实测 6 次闪退），
+    // 因此仍走原生的 LocalizedStringKey 版本：取出原键的译文，拼上预设名后作为新键传入（表里查不到即原样显示）。
     public func _wd(_ key: LocalizedStringKey) -> some WidgetConfiguration {
-        var text = Text(key)
-        if CompatWidgetSlot.index != nil, let t = CompatWidgetSlot.last?.title {
-            text = text + Text(verbatim: " · " + t)
+        guard CompatWidgetSlot.index != nil, let t = CompatWidgetSlot.last?.title else {
+            return self.configurationDisplayName(key)
         }
-        return self.configurationDisplayName(text)
+        var base = ""
+        if let raw = Mirror(reflecting: key).children.first(where: { $0.label == "key" })?.value as? String {
+            base = Bundle.main.localizedString(forKey: raw, value: raw, table: nil)
+        }
+        return self.configurationDisplayName(LocalizedStringKey(base.isEmpty ? t : base + " · " + t))
     }
 }
 
