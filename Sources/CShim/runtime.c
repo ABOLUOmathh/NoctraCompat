@@ -1626,3 +1626,84 @@ static void compat_install_dismiss_defer(void) {
     Method m = vc ? class_getInstanceMethod(vc, g_sel_vc_dismiss) : NULL;
     if (m) g_orig_vc_dismiss = method_setImplementation(m, (IMP)compat_vc_dismiss);
 }
+
+// ----------------------------------------------------------------------------
+// 输入卡片高度（ChatGPT 消息输入框）
+// iOS 16 的 SwiftUI 布局时会用逐级增大的建议高度（95/143/191…）询问输入框的
+// UIViewRepresentable.sizeThatFits，ChatGPT 的实现对“比内容大的建议高度”原样返回（撑满），
+// 结果卡片被撑到 191pt、按钮行（＋ / 模型与推理强度 / 听写 / 语音）压在卡片底边被裁掉、落在键盘后面。
+// iOS 17 不会这样询问。这里把该类型见证表里的 sizeThatFits 换成包装：建议高度大于内容高度且被撑满时，
+// 返回内容高度（即不指定高度时它自己报告的高度）。
+// 开关：Documents/compat_off_composerfit.flag 存在时关闭。
+// 返回值 Optional<CGSize> 按 Swift 约定放在 x0(宽) x1(高) x2(0=有值)；参数 x0..x3 为建议宽高与“未指定”标记，
+// x4 uiView、x5 context、x6 Self 元数据、x7 见证表，self 在 x20。
+// ----------------------------------------------------------------------------
+typedef struct { uint64_t w, h; uint8_t none; } compat_stf_ret;
+typedef compat_stf_ret (__attribute__((swiftcall)) *compat_stf_fn)(uint64_t, uint8_t, uint64_t, uint8_t,
+    void *, void *, void *, void *, void *__attribute__((swift_self)));
+static compat_stf_fn g_orig_composer_stf;
+static int g_composer_fit_notes;
+
+static double compat_bits_to_d(uint64_t b) { double d; memcpy(&d, &b, sizeof d); return d; }
+
+static compat_stf_ret __attribute__((swiftcall)) compat_composer_stf(uint64_t w, uint8_t wn, uint64_t h, uint8_t hn,
+    void *view, void *ctx, void *meta, void *wt, void *self __attribute__((swift_self))) {
+    compat_stf_ret r = g_orig_composer_stf(w, wn, h, hn, view, ctx, meta, wt, self);
+    if (r.none || (hn & 1)) return r;
+    double ph = compat_bits_to_d(h), rh = compat_bits_to_d(r.h);
+    if (!(ph > 0) || ph > 1e7 || rh != ph) return r;          // 只处理“有限建议高度且被原样撑满”
+    compat_stf_ret n = g_orig_composer_stf(w, wn, 0, 1, view, ctx, meta, wt, self);
+    if (n.none) return r;
+    double nh = compat_bits_to_d(n.h);
+    if (!(nh > 0) || nh >= rh - 0.5) return r;
+    r.h = n.h;
+    if (g_composer_fit_notes < 3) {
+        g_composer_fit_notes++;
+        char line[160];
+        snprintf(line, sizeof line, "[iOS16Compat] 输入框高度按内容返回：建议 %.0f → %.0f", ph, nh);
+        ios16compat_note(line);
+    }
+    return r;
+}
+
+static void compat_install_composer_fit(void *unused) {
+    (void)unused;
+    typedef void *(*get_type_fn)(const char *, size_t, const void *, const void *);
+    typedef void *(*conforms_fn)(const void *, const void *);
+    get_type_fn getType = (get_type_fn)dlsym(RTLD_DEFAULT, "swift_getTypeByMangledNameInEnvironment");
+    conforms_fn conforms = (conforms_fn)dlsym(RTLD_DEFAULT, "swift_conformsToProtocol");
+    const uint8_t *proto = (const uint8_t *)dlsym(RTLD_DEFAULT, "$s7SwiftUI19UIViewRepresentableMp");
+    const uint8_t *req = (const uint8_t *)dlsym(RTLD_DEFAULT,
+        "$s7SwiftUI19UIViewRepresentableP12sizeThatFits_6uiView7contextSo6CGSizeVSgAA08ProposedI4SizeV_0C4TypeQzAA0cD7ContextVyxGtFTq");
+    if (!getType || !conforms || !proto || !req) { ios16compat_note("[iOS16Compat] 输入框高度修正：缺少运行时符号，未启用"); return; }
+    static const char name[] = "19ChatGPTMessageInput35MessageInputUITextViewRepresentableVy19ChatGPTMessageInput21MessageInputViewModelCG";
+    void *md = getType(name, sizeof name - 1, NULL, NULL);
+    if (!md) { ios16compat_note("[iOS16Compat] 输入框高度修正：找不到输入框类型，未启用"); return; }
+    void **wt = (void **)conforms(md, proto);
+    if (!wt) { ios16compat_note("[iOS16Compat] 输入框高度修正：找不到协议见证表，未启用"); return; }
+    uint32_t numSig = *(const uint32_t *)(proto + 12), numReq = *(const uint32_t *)(proto + 16);
+    const uint8_t *reqBase = proto + 24 + 12 * (size_t)numSig;
+    if (req < reqBase || (size_t)(req - reqBase) % 8 != 0 || (size_t)(req - reqBase) / 8 >= numReq) {
+        ios16compat_note("[iOS16Compat] 输入框高度修正：协议布局不符，未启用"); return;
+    }
+    size_t slot = (size_t)(req - reqBase) / 8 + 1;
+    void *old = wt[slot];
+    Dl_info info;
+    if (!dladdr(old, &info) || !info.dli_fname || !strstr(info.dli_fname, "ChatGPT.framework/ChatGPT")) {
+        ios16compat_note("[iOS16Compat] 输入框高度修正：见证表项不在 ChatGPT 框架内，未启用"); return;
+    }
+    g_orig_composer_stf = (compat_stf_fn)wt[slot];
+    wt[slot] = (void *)compat_composer_stf;
+    char line[128];
+    snprintf(line, sizeof line, "[iOS16Compat] 输入框高度修正已启用（见证表第 %zu 项）", slot);
+    ios16compat_note(line);
+}
+
+__attribute__((constructor))
+static void compat_schedule_composer_fit(void) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/compat_off_composerfit.flag", getenv("HOME") ?: "");
+    if (access(path, F_OK) == 0) return;
+    if (!strstr(getprogname() ?: "", "ChatGPT")) return;
+    dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_composer_fit);
+}
