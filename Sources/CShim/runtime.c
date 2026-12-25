@@ -1556,3 +1556,73 @@ __attribute__((constructor))
 static void compat_install_tap_fallback(void) {
     ios16compat_install_tap_fallback();
 }
+
+// ---------------------------------------------------------------------------
+// 关闭页面撞上正在进行的转场时延后执行
+//
+// iOS 16 上 UIKit 遇到“正在弹出/关闭中”时直接忽略 dismissViewControllerAnimated（只打一行警告）。
+// ChatGPT 用通行密钥登录：系统密钥界面收起的同时，SwiftUI 关闭登录页全屏覆盖 → 这次关闭被忽略，
+// SwiftUI 状态却已记为“已关闭”，于是登录页残留、点“关闭”也无效（状态没有变化）。
+// 处理：调用时如果自己或弹出链上有控制器正在弹出/关闭，就每 0.25 秒重试，最多 3 秒；
+// 重试时原先要关的页面已经不在了，只回调 completion，不再调用（避免误把自己关掉）。
+// 开关：Documents/compat_off_dismissdefer.flag 存在时关闭。
+// ---------------------------------------------------------------------------
+#include <Block.h>
+static IMP g_orig_vc_dismiss;
+static SEL g_sel_vc_dismiss;
+typedef struct { id vc; void *completion; int animated; int hadPresented; int tries; } compat_dismiss_ctx;
+
+static int compat_vc_transitioning(id vc) {
+    SEL sp = sel_registerName("presentedViewController"), bp = sel_registerName("isBeingPresented"), bd = sel_registerName("isBeingDismissed");
+    for (id v = vc; v; v = ((id (*)(id, SEL))objc_msgSend)(v, sp)) {
+        if (((BOOL (*)(id, SEL))objc_msgSend)(v, bp) || ((BOOL (*)(id, SEL))objc_msgSend)(v, bd)) return 1;
+    }
+    return 0;
+}
+
+static void compat_dismiss_finish(compat_dismiss_ctx *c, int call) {
+    if (call) ((void (*)(id, SEL, BOOL, id))g_orig_vc_dismiss)(c->vc, g_sel_vc_dismiss, (BOOL)c->animated, (id)c->completion);
+    else if (c->completion) ((void (^)(void))c->completion)();
+    if (c->completion) Block_release(c->completion);
+    CFRelease((CFTypeRef)c->vc);
+    free(c);
+}
+
+static void compat_dismiss_retry(void *ctx) {
+    compat_dismiss_ctx *c = (compat_dismiss_ctx *)ctx;
+    id presented = ((id (*)(id, SEL))objc_msgSend)(c->vc, sel_registerName("presentedViewController"));
+    if (c->hadPresented && !presented) { compat_dismiss_finish(c, 0); return; }   // 要关的页面已经没了
+    if (compat_vc_transitioning(c->vc) && ++c->tries < 12) {
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), c, compat_dismiss_retry);
+        return;
+    }
+    char line[256];
+    snprintf(line, sizeof line, "[iOS16Compat] 延后的页面关闭已执行（等待 %d 次）: %s", c->tries, object_getClassName(c->vc));
+    ios16compat_note(line);
+    compat_dismiss_finish(c, 1);
+}
+
+static void compat_vc_dismiss(id self, SEL _cmd, BOOL animated, id completion) {
+    if (compat_vc_transitioning(self)) {
+        compat_dismiss_ctx *c = calloc(1, sizeof *c);
+        if (c) {
+            CFRetain((CFTypeRef)self);
+            c->vc = self; c->animated = animated; c->completion = completion ? Block_copy((void *)completion) : NULL;
+            c->hadPresented = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("presentedViewController")) != nil;
+            dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), c, compat_dismiss_retry);
+            return;
+        }
+    }
+    ((void (*)(id, SEL, BOOL, id))g_orig_vc_dismiss)(self, _cmd, animated, completion);
+}
+
+__attribute__((constructor))
+static void compat_install_dismiss_defer(void) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/compat_off_dismissdefer.flag", getenv("HOME") ?: "");
+    if (access(path, F_OK) == 0) return;
+    Class vc = objc_getClass("UIViewController");
+    g_sel_vc_dismiss = sel_registerName("dismissViewControllerAnimated:completion:");
+    Method m = vc ? class_getInstanceMethod(vc, g_sel_vc_dismiss) : NULL;
+    if (m) g_orig_vc_dismiss = method_setImplementation(m, (IMP)compat_vc_dismiss);
+}
