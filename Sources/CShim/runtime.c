@@ -1752,3 +1752,44 @@ static void compat_schedule_composer_fit(void) {
     if (!strstr(getprogname() ?: "", "ChatGPT")) return;
     dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_composer_fit);
 }
+
+// ----------------------------------------------------------------------------
+// 打开侧边栏时收起键盘（ChatGPT）
+// iOS 17 上打开侧边栏会让输入框失去焦点（SwiftUI 焦点作用到表示视图），iOS 16 上键盘留在原处。
+// 侧边栏表面容器 ModernSideMenuSurfaceContainerView 关闭时隐藏、打开时显示：在它“由隐藏变为显示”时对窗口 endEditing。
+// 开关：Documents/compat_off_sidemenukb.flag 存在时关闭。
+// ----------------------------------------------------------------------------
+static IMP g_sidemenu_super_setHidden;
+static int g_sidemenu_notes;
+
+static void compat_sidemenu_setHidden(id self, SEL _cmd, BOOL hidden) {
+    BOOL was = ((BOOL (*)(id, SEL))objc_msgSend)(self, sel_registerName("isHidden"));
+    ((void (*)(id, SEL, BOOL))g_sidemenu_super_setHidden)(self, _cmd, hidden);
+    if (!was || hidden) return;
+    id win = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("window"));
+    if (!win) return;
+    ((BOOL (*)(id, SEL, BOOL))objc_msgSend)(win, sel_registerName("endEditing:"), YES);
+    if (g_sidemenu_notes < 2) { g_sidemenu_notes++; ios16compat_note("[iOS16Compat] 侧边栏打开，已收起键盘"); }
+}
+
+static void compat_install_sidemenu_kb(void *unused) {
+    (void)unused;
+    Class cls = objc_getClass("_TtC26ChatGPTConversationSidebarP33_FC3936E2D11059B6407035966D31C62134ModernSideMenuSurfaceContainerView");
+    if (!cls) { ios16compat_note("[iOS16Compat] 侧边栏收键盘：找不到容器类，未启用"); return; }
+    SEL sel = sel_registerName("setHidden:");
+    g_sidemenu_super_setHidden = class_getMethodImplementation(class_getSuperclass(cls), sel);
+    if (!g_sidemenu_super_setHidden || !class_addMethod(cls, sel, (IMP)compat_sidemenu_setHidden, "v@:c")) {
+        ios16compat_note("[iOS16Compat] 侧边栏收键盘：容器类已有 setHidden:，未启用");
+        return;
+    }
+    ios16compat_note("[iOS16Compat] 侧边栏收键盘已启用");
+}
+
+__attribute__((constructor))
+static void compat_schedule_sidemenu_kb(void) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/compat_off_sidemenukb.flag", getenv("HOME") ?: "");
+    if (access(path, F_OK) == 0) return;
+    if (!strstr(getprogname() ?: "", "ChatGPT")) return;
+    dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_sidemenu_kb);
+}
