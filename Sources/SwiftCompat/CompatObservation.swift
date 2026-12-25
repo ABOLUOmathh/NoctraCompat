@@ -119,6 +119,22 @@ private enum CompatChangeStorm {
         }
         return pass
     }
+
+    /// 风暴期间被丢弃的通知：每个属性最多挂一个补发，确保最后一次变更最终会通知到界面（否则界面停在过时的值上）
+    nonisolated(unsafe) private static var trailing = Set<AnyKeyPath>()
+    static func scheduleTrailing(_ keyPath: AnyKeyPath, _ fire: @escaping () -> Void) {
+        lock.lock()
+        let first = trailing.insert(keyPath).inserted
+        lock.unlock()
+        guard first else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+            lock.lock()
+            trailing.remove(keyPath)
+            window[keyPath]?.lastPass = ProcessInfo.processInfo.systemUptime
+            lock.unlock()
+            fire()
+        }
+    }
 }
 
 /// 比较写入前后值时读取属性：此期间的读取不登记为界面依赖
@@ -731,7 +747,13 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
-        guard CompatChangeStorm.count(keyPath, "\(Subject.self)") else { return }
+        guard CompatChangeStorm.count(keyPath, "\(Subject.self)") else {
+            if !CompatSwitch.off("stormtrail") {
+                let st = storage
+                CompatChangeStorm.scheduleTrailing(keyPath) { _ = st.notifyChange(keyPath) }
+            }
+            return
+        }
         let n = storage.notifyChange(keyPath)
         CompatObservationTrace.sequence(Subject.self, "change \(type(of: keyPath)) readers=\(n)")
         CompatObservationTrace.log("change \(Subject.self) readers=\(n)")

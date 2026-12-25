@@ -58,7 +58,7 @@ extension Text {
 //      _$s7SwiftUI4ViewPAAE8onChange2of7initial_Qrqd___Sbyqd___qd__tctSQRd__lF (+QOMQ)
 //      _$s7SwiftUI4ViewPAAE8onChange2of7initial_Qrqd___SbyyctSQRd__lF (+QOMQ)
 // ----------------------------------------------------------------------------
-private final class CompatOnChange2Box<V> {
+private final class CompatOnChange2Box<V: Equatable> {
     var previous: V
     var latestValue: V
     var initial: Bool
@@ -77,6 +77,21 @@ private final class CompatOnChange2Box<V> {
         if fireCount > 40 && now - lastFire < 0.25 { return false }
         lastFire = now
         return true
+    }
+
+    private var trailingOld: V?
+    func scheduleTrailing(from old: V) {
+        guard !CompatSwitch.off("onchangetrail") else { return }
+        if trailingOld != nil { return }
+        trailingOld = old
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
+            guard let self, let from = self.trailingOld else { return }
+            self.trailingOld = nil
+            self.lastFire = ProcessInfo.processInfo.systemUptime
+            let latest = self.previous
+            guard latest != from else { return }
+            self.action(from, latest)
+        }
     }
 
     init(value: V, initial: Bool, action: @escaping (V, V) -> Void) {
@@ -119,7 +134,11 @@ internal struct CompatOnChange2Modifier<V: Equatable>: ViewModifier {
             .onChange(of: value) { newValue in
                 let old = currentBox.previous
                 currentBox.previous = newValue
-                guard currentBox.shouldFire() else { return }
+                guard currentBox.shouldFire() else {
+                    // 被节流的变化：250 毫秒后用最新值补发一次（多次合并），保证动作最终看到最后的值
+                    currentBox.scheduleTrailing(from: old)
+                    return
+                }
                 let fn = currentBox.action
                 fn(old, newValue)
             }
