@@ -1245,9 +1245,18 @@ static int compat_class_is_system(Class c) {
     return img && (strncmp(img, "/System/", 8) == 0 || strncmp(img, "/usr/", 5) == 0);
 }
 
+// 应用自己的类若继承自 NSObject 以外的系统类（如 Muse 的 WKWebView 子类），它收到的“系统里没有的方法”
+// 多半是新系统接口（例：iOS 16.4 的 setInspectable:），同样接管。只继承 NSObject 的纯应用类不接管。
+static int compat_class_has_system_ui_ancestor(Class c) {
+    Class ns = objc_getClass("NSObject");
+    for (; c && c != ns; c = class_getSuperclass(c))
+        if (compat_class_is_system(c)) return 1;
+    return 0;
+}
+
 static id compat_sink_for(id self, SEL sel, int isClass) {
     Class cls = isClass ? (Class)self : object_getClass(self);
-    if (!cls || !compat_class_is_system(isClass ? (Class)self : cls)) return nil;
+    if (!cls || !compat_class_has_system_ui_ancestor(isClass ? (Class)self : cls)) return nil;
     if (class_respondsToSelector(isClass ? object_getClass(self) : cls, sel)) return nil;
     // 类自己重写了 forwardInvocation:（如 UIAppearance 代理），说明它会处理，不接管
     Class metaOrCls = isClass ? object_getClass(self) : cls;

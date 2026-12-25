@@ -367,3 +367,50 @@ void compat_libcpp_verbose_abort(const char *format, ...) {
     ios16compat_note(text);
     abort();
 }
+
+// ----------------------------------------------------------------------------
+// iOS 17+ 的字符串常量（NSString * const）。Muse 直接读取这些全局变量（弱引用，iOS 16 上为空 → 读空指针闪退，
+// 例：消息富文本用 UITextItemTagAttributeName）。iOS 16 的系统不认识这些键，给出真实字符串即可被安全忽略。
+// ----------------------------------------------------------------------------
+#include <CoreFoundation/CoreFoundation.h>
+#define COMPAT_STR_CONST(name) __attribute__((visibility("default"))) const CFStringRef name = CFSTR(#name);
+COMPAT_STR_CONST(UITextItemTagAttributeName)
+COMPAT_STR_CONST(UITextContentTypeCreditCardSecurityCode)
+COMPAT_STR_CONST(UITextContentTypeCreditCardExpiration)
+COMPAT_STR_CONST(UITextContentTypeBirthdate)
+COMPAT_STR_CONST(UITextContentTypeBirthdateDay)
+COMPAT_STR_CONST(UITextContentTypeBirthdateMonth)
+COMPAT_STR_CONST(UITextContentTypeBirthdateYear)
+COMPAT_STR_CONST(UIAccessibilityPriorityLow)
+COMPAT_STR_CONST(UIAccessibilitySpeechAttributeAnnouncementPriority)
+COMPAT_STR_CONST(kCGImageSourceDecodeToHDR)
+COMPAT_STR_CONST(kCGImageSourceDecodeRequest)
+COMPAT_STR_CONST(kCGImageAuxiliaryDataInfoColorSpace)
+COMPAT_STR_CONST(kCGImageAuxiliaryDataTypeISOGainMap)
+COMPAT_STR_CONST(kCVImageBufferLogTransferFunctionKey)
+COMPAT_STR_CONST(kIOSurfaceContentHeadroom)
+COMPAT_STR_CONST(kVTCompressionPropertyKey_CalculateMeanSquaredError)
+COMPAT_STR_CONST(kVTSampleAttachmentQualityMetricsKey_ChromaRedMeanSquaredError)
+COMPAT_STR_CONST(kVTSampleAttachmentQualityMetricsKey_ChromaBlueMeanSquaredError)
+COMPAT_STR_CONST(kVTSampleAttachmentQualityMetricsKey_LumaMeanSquaredError)
+COMPAT_STR_CONST(CBConnectPeripheralOptionEnableAutoReconnect)
+
+// ----------------------------------------------------------------------------
+// -[WKWebView setInspectable:] / isInspectable 是 iOS 16.4 新增。Muse 的网页授权（连接日历、Gmail 等连接器）
+// 用自己的 WKWebView 子类调用 setInspectable:YES，iOS 16.0–16.3 上 unrecognized selector 闪退。
+// 系统没有时补空实现（16.3 及以下本来就不支持网页检查器）。WebKit 可能晚于本库加载，放到主队列执行。
+// ----------------------------------------------------------------------------
+static void compat_wk_set_inspectable(id self, SEL _cmd, BOOL v) { (void)self; (void)_cmd; (void)v; }
+static BOOL compat_wk_is_inspectable(id self, SEL _cmd) { (void)self; (void)_cmd; return NO; }
+static void compat_install_wk_inspectable(void *unused) {
+    (void)unused;
+    Class wk = objc_getClass("WKWebView");
+    if (!wk) return;
+    if (class_addMethod(wk, sel_registerName("setInspectable:"), (IMP)compat_wk_set_inspectable, "v@:c"))
+        ios16compat_note("[iOS16Compat] 已补 -[WKWebView setInspectable:]（iOS 16.4 前没有）");
+    class_addMethod(wk, sel_registerName("isInspectable"), (IMP)compat_wk_is_inspectable, "c@:");
+}
+__attribute__((constructor))
+static void compat_schedule_wk_inspectable(void) {
+    dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_wk_inspectable);
+}
