@@ -258,7 +258,14 @@ private enum CompatBindingCache {
     static func base<Root: AnyObject, Subject>(_ object: Root, _ keyPath: ReferenceWritableKeyPath<Root, Subject>) -> Binding<Subject> {
         let key = Key(object: ObjectIdentifier(object), keyPath: keyPath)
         lock.lock()
-        if let e = entries[key], e.object === object, let b = e.binding as? Binding<Subject> { lock.unlock(); return b }
+        if let e = entries[key], e.object === object, let b = e.binding as? Binding<Subject> {
+            lock.unlock()
+            // Binding 结构里存的是创建时的值快照（wrappedValue 直接返回快照），复用时必须换成当前值：
+            // 否则 $model.x 永远读到第一次的旧值（ChatGPT 登录页的展示队列一直是空闲 → “登录或注册”点了没反应）。
+            // 位置对象保持不变，SwiftUI 仍认为是同一个绑定；读取当前值也会照常登记界面依赖。
+            if let fresh = refreshed(b, object[keyPath: keyPath]) { return fresh }
+            return Binding<Subject>(get: { object[keyPath: keyPath] }, set: { object[keyPath: keyPath] = $0 })
+        }
         lock.unlock()
         // 闭包弱引用对象，避免缓存让对象无法释放；对象已释放时读到最后一次的值
         let last = Last(object[keyPath: keyPath])
@@ -276,6 +283,28 @@ private enum CompatBindingCache {
         entries[key] = Entry(object, binding)
         lock.unlock()
         return binding
+    }
+
+    /// Binding<Value> 布局：transaction(8) + location(8) + _value（按 Value 对齐）。首次用 Binding.constant 自检，
+    /// 布局不符时返回 nil（调用方退回新建 Binding）。
+    private static let layoutOK: Bool = {
+        let probe = Binding.constant(0x5A5A_1234_00C0_FFEE as Int)
+        let ok = withUnsafeBytes(of: probe) { raw -> Bool in
+            raw.count >= 24 && raw.load(fromByteOffset: 16, as: Int.self) == 0x5A5A_1234_00C0_FFEE
+        }
+        if !ok { CompatSwitch.noteOnce("binding-layout-mismatch") }
+        return ok && MemoryLayout<Binding<Int>>.size == 24
+    }()
+
+    private static func refreshed<S>(_ binding: Binding<S>, _ value: S) -> Binding<S>? {
+        let align = MemoryLayout<S>.alignment
+        let offset = (16 + align - 1) & ~(align - 1)
+        guard layoutOK, MemoryLayout<Binding<S>>.size == offset + MemoryLayout<S>.size else { return nil }
+        var copy = binding
+        withUnsafeMutableBytes(of: &copy) { raw in
+            raw.baseAddress!.advanced(by: offset).assumingMemoryBound(to: S.self).pointee = value
+        }
+        return copy
     }
 }
 
