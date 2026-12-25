@@ -150,6 +150,10 @@ extension CompatBindable where Value: AnyObject {
         dynamicMember keyPath: ReferenceWritableKeyPath<Value, Subject>
     ) -> Binding<Subject> {
         let obj = wrappedValue
+        // 先读一次当前值：让正在计算的界面登记对该属性的依赖。Binding(get:set:) 本身不在 body 里取值，
+        // SwiftUI 只在之后（展示修饰器求值时）才调 get，那时登记不到界面节点 → 属性改成 false 后
+        // 弹出页（如 PRO 购买页 showPurchaseView）不会关闭。iOS 16 版缓存绑定在创建时取快照，等价于这一步。
+        _ = obj[keyPath: keyPath]
         return Binding<Subject>(
             get: { obj[keyPath: keyPath] },
             set: { obj[keyPath: keyPath] = $0 }
