@@ -943,57 +943,37 @@ extension View {
 
 // ----------------------------------------------------------------------------
 // 标签栏显隐（供 _c_toolbar(_:for: .tabBar) 使用）
+// F5 用 UIViewControllerRepresentable 实现，iOS 15 上实例化其协议见证表时 Swift 运行时直接中止
+// （进播放/详情页闪退）。改为纯 SwiftUI 视图：出现时找到窗口里的 UITabBarController 隐藏标签栏，消失时恢复。
 // ----------------------------------------------------------------------------
-struct Compat_TabBarVisibility: UIViewControllerRepresentable {
+struct Compat_TabBarVisibility: View {
     let hidden: Bool
 
-    func makeUIViewController(context: Context) -> Controller { Controller(hidden: hidden) }
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.hidden = hidden
-        controller.apply()
+    var body: some View {
+        Color.clear
+            .onAppear { Compat_TabBarVisibility.apply(hidden) }
+            .onDisappear { if hidden { Compat_TabBarVisibility.apply(false) } }
     }
 
-    final class Controller: UIViewController {
-        var hidden: Bool
-        private weak var applied: UITabBarController?
-
-        init(hidden: Bool) {
-            self.hidden = hidden
-            super.init(nibName: nil, bundle: nil)
-        }
-        required init?(coder: NSCoder) { fatalError() }
-
-        override func loadView() {
-            view = UIView(frame: .zero)
-            view.isUserInteractionEnabled = false
-            view.isHidden = true
-        }
-        override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); apply() }
-        override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); apply() }
-        override func viewWillDisappear(_ animated: Bool) {
-            super.viewWillDisappear(animated)
-            if hidden, let tab = applied { tab.tabBar.isHidden = false }
-            applied = nil
-        }
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            apply()
-        }
-
-        func apply() {
-            guard let tab = findTabBarController() else { return }
-            if tab.tabBar.isHidden != hidden { tab.tabBar.isHidden = hidden }
-            applied = tab
-        }
-
-        private func findTabBarController() -> UITabBarController? {
-            if let tab = tabBarController { return tab }
-            var vc: UIViewController? = parent
-            while let current = vc {
-                if let tab = current as? UITabBarController { return tab }
-                vc = current.parent ?? current.presentingViewController
+    static func apply(_ hide: Bool) {
+        DispatchQueue.main.async {
+            for scene in UIApplication.shared.connectedScenes {
+                guard let ws = scene as? UIWindowScene else { continue }
+                for window in ws.windows where window.isKeyWindow {
+                    if let tab = findTab(window.rootViewController), tab.tabBar.isHidden != hide {
+                        tab.tabBar.isHidden = hide
+                    }
+                }
             }
-            return nil
         }
+    }
+
+    private static func findTab(_ vc: UIViewController?) -> UITabBarController? {
+        guard let vc = vc else { return nil }
+        if let tab = vc as? UITabBarController { return tab }
+        for child in vc.children {
+            if let tab = findTab(child) { return tab }
+        }
+        return nil
     }
 }
