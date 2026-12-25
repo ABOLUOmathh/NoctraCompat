@@ -414,3 +414,30 @@ __attribute__((constructor))
 static void compat_schedule_wk_inspectable(void) {
     dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_wk_inspectable);
 }
+
+// ----------------------------------------------------------------------------
+// -[AVVideoComposition isValidForTracks:assetDuration:timeRange:validationDelegate:] 在 iOS 16.3 上不存在
+// （Muse 发送视频前用它校验视频合成；安全网兜底会返回 NO=“无效”，导致视频处理失败）。
+// 系统没有时补上：转给 iOS 5 起就有的 isValidForAsset:timeRange:validationDelegate:（asset 传 nil，按说明会跳过与素材相关的检查）。
+// ----------------------------------------------------------------------------
+#include <objc/message.h>
+#include <CoreMedia/CMTime.h>
+#include <CoreMedia/CMTimeRange.h>
+static BOOL compat_vc_valid_for_tracks(id self, SEL _cmd, id tracks, CMTime duration, CMTimeRange range, id delegate) {
+    (void)_cmd; (void)tracks; (void)duration;
+    SEL old = sel_registerName("isValidForAsset:timeRange:validationDelegate:");
+    if (!class_respondsToSelector(object_getClass(self), old)) return YES;
+    return ((BOOL (*)(id, SEL, id, CMTimeRange, id))objc_msgSend)(self, old, nil, range, delegate);
+}
+static void compat_install_vc_valid(void *unused) {
+    (void)unused;
+    Class vc = objc_getClass("AVVideoComposition");
+    if (!vc) return;
+    if (class_addMethod(vc, sel_registerName("isValidForTracks:assetDuration:timeRange:validationDelegate:"),
+                        (IMP)compat_vc_valid_for_tracks, "c@:@{?=qiIq}{?={?=qiIq}{?=qiIq}}@"))
+        ios16compat_note("[iOS16Compat] 已补 -[AVVideoComposition isValidForTracks:…]（转 isValidForAsset:）");
+}
+__attribute__((constructor))
+static void compat_schedule_vc_valid(void) {
+    dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_vc_valid);
+}
