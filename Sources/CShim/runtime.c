@@ -1042,9 +1042,21 @@ __attribute__((used, visibility("default"))) const CFStringRef kVTRotation_CCW90
 // ============================================================================
 #include <objc/runtime.h>
 #include <objc/message.h>
+// iOS 17：+[UIImageConfiguration configurationWithTraitCollection:]。iOS 13 起已有同名实例方法，
+// 以“未指定”的符号配置为底套上特征（传 nil 时就是未指定配置）。F8 日志：该类方法缺失被安全网忽略、返回 nil，
+// 而 configurationWithLocale: 原先也是转调它，同样拿到 nil。
+static id compat_image_config_with_traits(id cls, SEL cmd, id traits) {
+    (void)cls; (void)cmd;
+    Class sym = objc_getClass("UIImageSymbolConfiguration");
+    if (!sym) return (id)0;
+    id base = ((id(*)(id, SEL))objc_msgSend)((id)sym, sel_registerName("unspecifiedConfiguration"));
+    if (base && traits)
+        base = ((id(*)(id, SEL, id))objc_msgSend)(base, sel_registerName("configurationWithTraitCollection:"), traits);
+    return base;
+}
 static id compat_image_config_with_locale(id cls, SEL cmd, id locale) {
     (void)cmd; (void)locale;
-    return ((id(*)(id, SEL, id))objc_msgSend)(cls, sel_registerName("configurationWithTraitCollection:"), (id)0);
+    return compat_image_config_with_traits(cls, cmd, (id)0);
 }
 // F5 实测（iOS 15.2）仍报找不到该方法，原因未明：这里改为三重保险并记录安装状态——
 // 构造时安装；主线程启动后再装一次；再给 UIImageConfiguration 加 +resolveClassMethod:，
@@ -1062,14 +1074,17 @@ static void imgcfg_state(const char *step, int code) {
 static int imgcfg_add(void) {
     Class c = objc_getClass("UIImageConfiguration");
     if (!c) return -1;
-    SEL sel = sel_registerName("configurationWithLocale:");
     Class meta = object_getClass((id)c);
+    SEL st = sel_registerName("configurationWithTraitCollection:");
+    if (!class_getInstanceMethod(meta, st))
+        class_addMethod(meta, st, (IMP)compat_image_config_with_traits, "@@:@");
+    SEL sel = sel_registerName("configurationWithLocale:");
     if (class_getInstanceMethod(meta, sel)) return 2;          // 已有（系统自带或已补）
     return class_addMethod(meta, sel, (IMP)compat_image_config_with_locale, "@@:@") ? 1 : 0;
 }
 static BOOL compat_imgcfg_resolve(id cls, SEL cmd, SEL sel) {
     (void)cls; (void)cmd;
-    if (sel == sel_registerName("configurationWithLocale:")) {
+    if (sel == sel_registerName("configurationWithLocale:") || sel == sel_registerName("configurationWithTraitCollection:")) {
         int r = imgcfg_add();
         imgcfg_state("resolve", r);
         return r > 0;

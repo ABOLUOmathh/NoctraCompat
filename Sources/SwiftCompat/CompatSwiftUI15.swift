@@ -957,25 +957,41 @@ struct Compat_TabBarVisibility: View {
             .onDisappear { if hidden { Compat_TabBarVisibility.apply(false) } }
     }
 
+    /// 最近一次请求的状态；转屏、布局后 UIKit 可能把底部栏重新显示，隐藏期间延时补设几次
+    private static var wantHidden = false
+
     static func apply(_ hide: Bool) {
         DispatchQueue.main.async {
-            for scene in UIApplication.shared.connectedScenes {
-                guard let ws = scene as? UIWindowScene else { continue }
-                for window in ws.windows where window.isKeyWindow {
-                    if let tab = findTab(window.rootViewController), tab.tabBar.isHidden != hide {
-                        tab.tabBar.isHidden = hide
-                    }
+            wantHidden = hide
+            let n = setHidden(hide)
+            CompatLog15.write("[iOS15Compat] 底部栏: 隐藏=\(hide ? 1 : 0) 找到=\(n)")
+            guard hide else { return }
+            for delay in [0.3, 1.0, 2.5] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    if wantHidden { _ = setHidden(true) }
                 }
             }
         }
     }
 
-    private static func findTab(_ vc: UIViewController?) -> UITabBarController? {
-        guard let vc = vc else { return nil }
-        if let tab = vc as? UITabBarController { return tab }
-        for child in vc.children {
-            if let tab = findTab(child) { return tab }
+    /// 在所有窗口里找底部栏控制器（含子控制器与弹出的控制器），返回处理的个数
+    @discardableResult
+    private static func setHidden(_ hide: Bool) -> Int {
+        var tabs: [UITabBarController] = []
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            for window in ws.windows { collect(window.rootViewController, into: &tabs, depth: 0) }
         }
-        return nil
+        for tab in tabs where tab.tabBar.isHidden != hide { tab.tabBar.isHidden = hide }
+        return tabs.count
+    }
+
+    private static func collect(_ vc: UIViewController?, into tabs: inout [UITabBarController], depth: Int) {
+        guard let vc = vc, depth < 40 else { return }
+        if let tab = vc as? UITabBarController, !tabs.contains(where: { $0 === tab }) { tabs.append(tab) }
+        for child in vc.children { collect(child, into: &tabs, depth: depth + 1) }
+        if let presented = vc.presentedViewController, presented.presentingViewController === vc {
+            collect(presented, into: &tabs, depth: depth + 1)
+        }
     }
 }

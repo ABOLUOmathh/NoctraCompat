@@ -298,6 +298,8 @@ private final class CompatObservationStorage: @unchecked Sendable {
         // 取走即清空：界面重新计算时会再次登记
         let pending = readers.removeValue(forKey: keyPath)
         lock.unlock()
+        let isBool = type(of: keyPath).valueType == Bool.self
+        if isBool { CompatLog15.write("[iOS15Compat] 观察变化 \(CompatLog15.name(keyPath)) 登记界面=\(pending?.count ?? 0)") }
         guard let pending = pending, !pending.isEmpty else { return }
         // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行
         DispatchQueue.main.async {
@@ -313,6 +315,7 @@ private final class CompatObservationStorage: @unchecked Sendable {
             // 仅让节点失效不会安排下一次界面更新（要等触摸等事件才重画，表现为启动白屏、点一下才出首页）：
             // 找到节点所属的 SwiftUI 宿主视图并请求重新布局。移植自 senplayer16。
             for host in hosts { CompatGraphHosts.requestLayout(host: host) }
+            if isBool { CompatLog15.write("[iOS15Compat]   → 失效 \(pending.count) 个界面，刷新宿主 \(hosts.count) 个") }
         }
     }
 }

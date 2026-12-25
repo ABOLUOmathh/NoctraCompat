@@ -156,7 +156,11 @@ extension CompatBindable where Value: AnyObject {
         _ = obj[keyPath: keyPath]
         return Binding<Subject>(
             get: { obj[keyPath: keyPath] },
-            set: { obj[keyPath: keyPath] = $0 }
+            set: {
+                // 诊断：布尔绑定（如弹出页开关）被写入时记一行，查“关闭没反应”是否真的写回了 false
+                if let b = $0 as? Bool { CompatLog15.write("[iOS15Compat] 绑定写入 \(CompatLog15.name(keyPath)) = \(b)") }
+                obj[keyPath: keyPath] = $0
+            }
         )
     }
 }
