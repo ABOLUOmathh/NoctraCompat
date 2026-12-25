@@ -205,3 +205,20 @@ extension Button {
         }, label: label)
     }
 }
+
+// Surge 控制中心 / 小组件开关：Toggle(isOn:intent:)（iOS 17）——点按时执行意图
+extension Toggle {
+    public init<I: AppIntent>(_c_isOn isOn: Bool, intent: I, label: () -> Label) {
+        self.init(isOn: Binding(get: { isOn }, set: { _ in
+            Task { _ = try? await intent.perform() }
+        }), label: label)
+    }
+}
+
+extension Toggle where Label == Text {
+    public init<S: StringProtocol, I: AppIntent>(_ title: S, _c_isOn isOn: Bool, intent: I) {
+        self.init(title, isOn: Binding(get: { isOn }, set: { _ in
+            Task { _ = try? await intent.perform() }
+        }))
+    }
+}

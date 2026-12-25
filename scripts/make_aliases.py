@@ -114,6 +114,7 @@ NAME_FIXUPS = [
     ("_c_count:", "count:"),
     ("_c_title:", "title:"),
     ("_c_intent:", "intent:"),
+    ("_c_isOn:", "isOn:"),
     ("_c_named:", "named:"),
     ("_c_onChange2", "onChange"),
     ("_c_onChange0", "onChange"),

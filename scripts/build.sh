@@ -28,6 +28,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatSwiftUIScrollGesture.swift"
   "$ROOT/Sources/SwiftCompat/CompatSwiftUIText.swift"
   "$ROOT/Sources/SwiftCompat/CompatTipKit.swift"
+  "$ROOT/Sources/SwiftCompat/CompatSurge16.swift"
   "$ROOT/Sources/SwiftCompat/CompatCloudKit.swift"
   "$ROOT/Sources/SwiftCompat/CompatTranslation.swift"
   "$ROOT/Sources/SwiftCompat/CompatVision.swift"
@@ -88,7 +89,9 @@ xcrun --sdk iphoneos swiftc \
   -framework Vision \
   -framework MusicKit \
   -framework WidgetKit \
-  -framework AppIntents
+  -framework AppIntents \
+  -framework NetworkExtension \
+  -framework WebKit
 
 echo "==> [5/5] 完整性自检 (校验全量目标符号 + 动态库依赖 + @frozen SDK 核查)"
 otool -L "$BUILD/libiOS16Compat.dylib"

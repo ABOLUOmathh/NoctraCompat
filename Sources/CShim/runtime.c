@@ -105,6 +105,8 @@ const void *g_arraybuf_anyobject_meta = NULL;
 extern const void *ios16compat_cuc_witness_table(void);
 extern void ios16compat_prewarm_dblanim_wt(void);
 extern const void *ios16compat_prewarm_never_intent_result_wt(void);
+extern void ios16compat_surge_install(void);
+void compat_surge16_install_c(void);
 extern const char _compat_never_intent_result_mc __asm__("_$ss5NeverO10AppIntents12IntentResultACMc");
 extern void *g_never_intent_result_wt[16];
 
@@ -872,6 +874,10 @@ static void compat_init_swift_metadata(void) {
         memcpy(g_never_intent_result_wt, nir_wt, sizeof(g_never_intent_result_wt));
         g_never_intent_result_wt[0] = (void *)&_compat_never_intent_result_mc;
     }
+
+    // Surge 专用（surge16 分支）
+    compat_surge16_install_c();
+    ios16compat_surge_install();
 }
 
 // ---------------------------------------------------------------- libc++
@@ -908,3 +914,6 @@ void compat_cblas_sgemm_ilp64(int Order, int TransA, int TransB, long M, long N,
                               float beta, float *C, long ldc) {
     cblas_sgemm(Order, TransA, TransB, (int)M, (int)N, (int)K, alpha, A, (int)lda, B, (int)ldb, beta, C, (int)ldc);
 }
+
+// Surge 专用 C 部分（surge16 分支）
+#include "surge16.c"
