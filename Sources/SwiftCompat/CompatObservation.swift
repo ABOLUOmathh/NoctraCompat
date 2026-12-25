@@ -1,4 +1,7 @@
 import Foundation
+import UIKit
+import Darwin
+import ObjectiveC
 
 // ============================================================================
 // libswiftObservation.dylib 兼容实现（iOS 17+ -> iOS 15.0+）
@@ -299,12 +302,17 @@ private final class CompatObservationStorage: @unchecked Sendable {
         // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行
         DispatchQueue.main.async {
             guard let api = CompatGraphAPI.shared else { return }
+            var hosts = Set<UnsafeRawPointer>()
             for weak in pending {
                 let attribute = api.getWeak(weak)
                 guard attribute != CompatGraphAPI.none else { continue }
                 CompatInputSwitch.markInputChanged(attribute, weak: weak, api: api)
                 api.invalidate(attribute)
+                if let host = CompatGraphHosts.host(of: attribute) { hosts.insert(host) }
             }
+            // 仅让节点失效不会安排下一次界面更新（要等触摸等事件才重画，表现为启动白屏、点一下才出首页）：
+            // 找到节点所属的 SwiftUI 宿主视图并请求重新布局。移植自 senplayer16。
+            for host in hosts { CompatGraphHosts.requestLayout(host: host) }
         }
     }
 }
@@ -345,5 +353,78 @@ public struct CompatObservationRegistrar: Sendable {
         willSet(subject, keyPath: keyPath)
         defer { didSet(subject, keyPath: keyPath) }
         return try mutation()
+    }
+}
+
+
+// ----------------------------------------------------------------------------
+// 界面图 → SwiftUI 宿主视图：节点失效后请宿主重新布局，让 SwiftUI 在本轮就重算（移植自 senplayer16）
+// ----------------------------------------------------------------------------
+private enum CompatGraphHosts {
+    typealias GetGraph = @convention(c) (UInt32) -> UnsafeRawPointer?
+    typealias GetContext = @convention(c) (UnsafeRawPointer?) -> UnsafeRawPointer?
+    private struct WeakView { weak var view: UIView? }
+
+    private static let entry: (GetGraph, GetContext)? = {
+        guard let ag = dlopen("/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph", RTLD_LAZY),
+              let graph = dlsym(ag, "AGGraphGetAttributeGraph"),
+              let context = dlsym(ag, "AGGraphGetContext") else { return nil }
+        return (unsafeBitCast(graph, to: GetGraph.self), unsafeBitCast(context, to: GetContext.self))
+    }()
+    private static var views: [UnsafeRawPointer: WeakView] = [:]
+    private static var missed: [UnsafeRawPointer: TimeInterval] = [:]
+
+    static func host(of attribute: UInt32) -> UnsafeRawPointer? {
+        guard let (getGraph, getContext) = entry, let graph = getGraph(attribute) else { return nil }
+        return getContext(graph)
+    }
+
+    static func requestLayout(host: UnsafeRawPointer) {
+        if let known = views[host]?.view {
+            known.setNeedsLayout()
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = missed[host], now - last < 0.5 { return }
+        guard let view = findView(holding: host) else {
+            if missed.count > 256 { missed.removeAll() }
+            missed[host] = now
+            return
+        }
+        missed[host] = nil
+        views = views.filter { $0.value.view != nil }
+        views[host] = WeakView(view: view)
+        view.setNeedsLayout()
+    }
+
+    private static func findView(holding host: UnsafeRawPointer) -> UIView? {
+        var queue: [UIView] = UIApplication.shared.connectedScenes.flatMap { ($0 as? UIWindowScene)?.windows ?? [] }
+        var next = 0
+        while next < queue.count {
+            let view = queue[next]
+            next += 1
+            if isHostingView(type(of: view)) {
+                let base = UnsafeRawPointer(Unmanaged.passUnretained(view).toOpaque())
+                let words = min(malloc_size(base), 4096) / 8
+                for i in 1..<max(words, 2) where base.load(fromByteOffset: i * 8, as: UInt.self) == UInt(bitPattern: host) {
+                    return view
+                }
+            }
+            queue.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    private static var hostingClasses: [ObjectIdentifier: Bool] = [:]
+    private static func isHostingView(_ type: UIView.Type) -> Bool {
+        if let known = hostingClasses[ObjectIdentifier(type)] { return known }
+        var current: AnyClass? = type
+        var result = false
+        while let c = current, !result {
+            result = String(cString: class_getName(c)).contains("_UIHostingView")
+            current = class_getSuperclass(c)
+        }
+        hostingClasses[ObjectIdentifier(type)] = result
+        return result
     }
 }

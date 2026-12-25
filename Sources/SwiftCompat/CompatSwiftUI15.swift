@@ -788,8 +788,15 @@ extension View {
         self
     }
 
+    // iOS 16 的 .toolbar(.hidden, for: .tabBar)：iOS 15 上用 UIKit 直接隐藏所在 UITabBarController 的标签栏，
+    // 离开页面时恢复（SenPlayer 播放界面横屏时底部导航栏露出来）。其他栏位保持原样。
+    @ViewBuilder
     public func _c_toolbar(_ visibility: Visibility, for bars: CompatToolbarPlacement...) -> some View {
-        self
+        if bars.contains(where: { $0.raw == 2 }) && visibility != .automatic {
+            self.background(Compat_TabBarVisibility(hidden: visibility == .hidden).frame(width: 0, height: 0))
+        } else {
+            self
+        }
     }
 
     public func _c_overlayPreferenceValue<K: PreferenceKey, V: View>(
@@ -931,4 +938,62 @@ extension CompatConditionalToolbarContent: ToolbarContent where First: ToolbarCo
 // SenPlayer：iOS 17 悬停效果开关（iPhone 上无效果）
 extension View {
     public func _c_hoverEffectDisabled(_ disabled: Bool = true) -> some View { self }
+}
+
+
+// ----------------------------------------------------------------------------
+// 标签栏显隐（供 _c_toolbar(_:for: .tabBar) 使用）
+// ----------------------------------------------------------------------------
+struct Compat_TabBarVisibility: UIViewControllerRepresentable {
+    let hidden: Bool
+
+    func makeUIViewController(context: Context) -> Controller { Controller(hidden: hidden) }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.hidden = hidden
+        controller.apply()
+    }
+
+    final class Controller: UIViewController {
+        var hidden: Bool
+        private weak var applied: UITabBarController?
+
+        init(hidden: Bool) {
+            self.hidden = hidden
+            super.init(nibName: nil, bundle: nil)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func loadView() {
+            view = UIView(frame: .zero)
+            view.isUserInteractionEnabled = false
+            view.isHidden = true
+        }
+        override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); apply() }
+        override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); apply() }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            if hidden, let tab = applied { tab.tabBar.isHidden = false }
+            applied = nil
+        }
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            apply()
+        }
+
+        func apply() {
+            guard let tab = findTabBarController() else { return }
+            if tab.tabBar.isHidden != hidden { tab.tabBar.isHidden = hidden }
+            applied = tab
+        }
+
+        private func findTabBarController() -> UITabBarController? {
+            if let tab = tabBarController { return tab }
+            var vc: UIViewController? = parent
+            while let current = vc {
+                if let tab = current as? UITabBarController { return tab }
+                vc = current.parent ?? current.presentingViewController
+            }
+            return nil
+        }
+    }
 }
