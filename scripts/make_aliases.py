@@ -10,6 +10,7 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    ("NoctraCompat.CompatUISceneSessionActivationRequest", "UIKit.UISceneSessionActivationRequest"),
     ("NoctraCompat.CompatAnnouncementPriorityAttribute", "(extension in Accessibility):Foundation.AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute"),
     ("NoctraCompat.CompatIntentParameterDependency", "AppIntents.IntentParameterDependency"),
     ("NoctraCompat.CompatIntentProjection", "AppIntents.IntentProjection"),
@@ -169,6 +170,7 @@ NAME_FIXUPS = [
     ("(extension in NoctraCompat):__C.UIPresentationController.", "(extension in UIKit):__C.UIPresentationController."),
     ("(extension in NoctraCompat):__C.UITraitCollection.", "(extension in UIKit):__C.UITraitCollection."),
     ("(extension in NoctraCompat):__C.UIWindowScene.", "(extension in UIKit):__C.UIWindowScene."),
+    ("(extension in NoctraCompat):__C.UIApplication.", "(extension in UIKit):__C.UIApplication."),
     ("(extension in NoctraCompat):UIKit.", "(extension in UIKit):UIKit."),
     ("(extension in NoctraCompat):__C.UIViewController.", "(extension in UIKit):__C.UIViewController."),
     ("(extension in NoctraCompat):__C.UIImageView.", "(extension in UIKit):__C.UIImageView."),
