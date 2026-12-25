@@ -133,6 +133,8 @@ func compatISO3Language(_ code: String) -> String? {
 // ----------------------------------------------------------------------------
 private struct CompatGridSpacingKey: EnvironmentKey {
     static var defaultValue: CGFloat? { nil }
+    // iOS 15/16 没有 _valuesEqual 的默认实现（新系统才加），用默认实现会落进缺失兜底而中止
+    static func _valuesEqual(_ lhs: Value, _ rhs: Value) -> Bool { lhs == rhs }
 }
 
 extension EnvironmentValues {
@@ -236,6 +238,8 @@ extension NavigationLink where Destination == Never {
 // ----------------------------------------------------------------------------
 private struct CompatLuminanceReducedKey: EnvironmentKey {
     static var defaultValue: Bool { false }
+    // iOS 15/16 没有 _valuesEqual 的默认实现（新系统才加），用默认实现会落进缺失兜底而中止
+    static func _valuesEqual(_ lhs: Value, _ rhs: Value) -> Bool { lhs == rhs }
 }
 
 public struct CompatWidgetRenderingMode: Equatable {
@@ -248,6 +252,8 @@ public struct CompatWidgetRenderingMode: Equatable {
 
 private struct CompatWidgetRenderingModeKey: EnvironmentKey {
     static var defaultValue: CompatWidgetRenderingMode { .fullColor }
+    // iOS 15/16 没有 _valuesEqual 的默认实现（新系统才加），用默认实现会落进缺失兜底而中止
+    static func _valuesEqual(_ lhs: Value, _ rhs: Value) -> Bool { lhs == rhs }
 }
 
 extension EnvironmentValues {

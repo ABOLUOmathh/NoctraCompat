@@ -54,6 +54,8 @@ final class CompatNavigationRegistry: ObservableObject {
 
 private struct CompatNavigationRegistryKey: EnvironmentKey {
     static var defaultValue: CompatNavigationRegistry? { nil }
+    // iOS 15/16 没有 _valuesEqual 的默认实现（新系统才加），用默认实现会落进缺失兜底而中止
+    static func _valuesEqual(_ lhs: Value, _ rhs: Value) -> Bool { lhs === rhs }
 }
 
 extension EnvironmentValues {
@@ -711,11 +713,15 @@ public struct Compat_GeometryActionModifier<T>: ViewModifier {
 
 private struct CompatContentTransitionEnvKey: EnvironmentKey {
     static let defaultValue = CompatContentTransition.identity
+    // iOS 15/16 没有 _valuesEqual 的默认实现（新系统才加），用默认实现会落进缺失兜底而中止
+    static func _valuesEqual(_ lhs: Value, _ rhs: Value) -> Bool { lhs == rhs }
 }
 
 private struct CompatTintEnvKey: EnvironmentKey {
     // 必须是系统的 AnyShapeStyle：Rex 按它的大小读写，占位类型会留下残缺数据并在释放时崩溃
     static let defaultValue: AnyShapeStyle? = nil
+    // iOS 15/16 没有 _valuesEqual 的默认实现（新系统才加），用默认实现会落进缺失兜底而中止
+    static func _valuesEqual(_ lhs: Value, _ rhs: Value) -> Bool { lhs == nil && rhs == nil }
 }
 
 extension EnvironmentValues {
@@ -1014,3 +1020,4 @@ struct Compat_TabBarVisibility: View {
         }
     }
 }
+

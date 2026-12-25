@@ -24,6 +24,8 @@ struct CompatObjectID<T: AnyObject>: Hashable {}
 
 private struct CompatObjectKey<T: AnyObject>: EnvironmentKey {
     static var defaultValue: T? { nil }
+    // iOS 15/16 没有 _valuesEqual 的默认实现（新系统才加），用默认实现会落进缺失兜底而中止
+    static func _valuesEqual(_ lhs: Value, _ rhs: Value) -> Bool { lhs === rhs }
 }
 
 extension EnvironmentValues {

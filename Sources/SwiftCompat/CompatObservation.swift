@@ -265,6 +265,9 @@ public func withObservationTracking<T>(_ apply: () -> T, onChange: @autoclosure 
 private final class CompatObservationStorage: @unchecked Sendable {
     private let lock = NSLock()
     private var readers: [AnyKeyPath: Set<UInt64>] = [:]
+    /// 布尔属性上一次通知过的界面：重新读取若发生在界面计算之外就登记不上（SenPlayer 解锁 PRO 页的绑定），
+    /// 下一次变化时没有任何界面响应，弹出页关不掉。没有新登记时沿用这一组（已销毁的节点会被跳过）。
+    private var lastBoolReaders: [AnyKeyPath: Set<UInt64>] = [:]
     private var trackers: [AnyKeyPath: [CompatTrackingRecord]] = [:]
 
     func recordTracking(_ keyPath: AnyKeyPath) {
@@ -298,10 +301,19 @@ private final class CompatObservationStorage: @unchecked Sendable {
     func notifyChange(_ keyPath: AnyKeyPath) -> Int {
         lock.lock()
         // 取走即清空：界面重新计算时会再次登记
-        let pending = readers.removeValue(forKey: keyPath)
-        lock.unlock()
+        var pending = readers.removeValue(forKey: keyPath)
         let isBool = type(of: keyPath).valueType == Bool.self
-        if isBool { CompatLog15.write("[iOS15Compat] 观察变化 \(CompatLog15.name(keyPath)) 登记界面=\(pending?.count ?? 0)") }
+        var reused = false
+        if isBool {
+            if let p = pending, !p.isEmpty {
+                lastBoolReaders[keyPath] = p
+            } else if let last = lastBoolReaders[keyPath], !last.isEmpty {
+                pending = last
+                reused = true
+            }
+        }
+        lock.unlock()
+        if isBool { CompatLog15.write("[iOS15Compat] 观察变化 \(CompatLog15.name(keyPath)) 登记界面=\(pending?.count ?? 0)\(reused ? "（沿用上次）" : "")") }
         guard let pending = pending, !pending.isEmpty else { return 0 }
         // 依赖图更新过程中不允许改动节点，统一放到主线程下一轮执行
         DispatchQueue.main.async {
@@ -348,8 +360,8 @@ public struct CompatObservationRegistrar: Sendable {
         _ subject: Subject,
         keyPath: KeyPath<Subject, Member>
     ) {
-        let readers = storage.notifyChange(keyPath)
-        if readers == 0, Member.self == Bool.self, let value = subject[keyPath: keyPath] as? Bool {
+        storage.notifyChange(keyPath)
+        if Member.self == Bool.self, let value = subject[keyPath: keyPath] as? Bool {
             CompatStuckPresentation.changed(ObjectIdentifier(storage), keyPath, value)
         }
     }
@@ -472,7 +484,10 @@ enum CompatStuckPresentation {
                 recentTrue.append((key, now))
                 let before = beforeKnown ? before : topPresented()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                    guard let top = topPresented(), top !== before else { return }
+                    guard let top = topPresented(), top !== before else {
+                        if (toggles[key] ?? 0) <= 2 { CompatLog15.write("[iOS15Compat] 弹出页登记: \(CompatLog15.name(keyPath)) 变 true 后没有新页面") }
+                        return
+                    }
                     // 同一时间窗口内只有这一个开关变为 true，才把新页面记在它名下
                     let t = CACurrentMediaTime()
                     let others = recentTrue.filter { t - $0.time < 1.5 && $0.key != key }
