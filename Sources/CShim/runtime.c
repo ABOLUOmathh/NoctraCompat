@@ -1509,6 +1509,8 @@ static void compat_geo_flush(void *ctx) {
     free(job);
 }
 
+static void compat_sidemenu_on_transform(id self, double old_tx, double new_tx);  // 见下文“打开侧边栏时收起键盘”
+
 static void compat_uiview_set_transform(id self, SEL _cmd, compat_affine_t t) {
     static SEL sTransform, sWindow, sBounds;
     if (!sTransform) { sTransform = sel_registerName("transform"); sWindow = sel_registerName("window"); sBounds = sel_registerName("bounds"); }
@@ -1516,6 +1518,7 @@ static void compat_uiview_set_transform(id self, SEL _cmd, compat_affine_t t) {
     ((void (*)(id, SEL, compat_affine_t))g_orig_uiview_set_transform)(self, _cmd, t);
     double dx = old.tx - t.tx, dy = old.ty - t.ty;
     if (dx < 1 && dx > -1 && dy < 1 && dy > -1) return;
+    compat_sidemenu_on_transform(self, old.tx, t.tx);
     if (g_geo_nudge_state < 0) {
         char path[1024];
         snprintf(path, sizeof path, "%s/Documents/compat_off_geonudge.flag", getenv("HOME") ?: "");
@@ -1816,33 +1819,34 @@ static void compat_schedule_composer_fit(void) {
 // ----------------------------------------------------------------------------
 // 打开侧边栏时收起键盘（ChatGPT）
 // iOS 17 上打开侧边栏会让输入框失去焦点（SwiftUI 焦点作用到表示视图），iOS 16 上键盘留在原处。
-// 侧边栏表面容器 ModernSideMenuSurfaceContainerView 关闭时隐藏、打开时显示：在它“由隐藏变为显示”时对窗口 endEditing。
+// ModernSideMenuSurfaceContainerView 其实是聊天主界面的容器：打开侧边栏时整体右移（tx 0 → 侧边栏宽度，实测 310），
+// 关闭时移回 0；它几乎从不隐藏（实测只在关闭时偶尔“隐藏又立即显示”），所以按隐藏状态判断不可靠
+// （旧做法：启动后第一次打开侧边栏键盘不收起）。
+// 现做法：在全局 setTransform: 钩子里，看到这个容器从接近 0 平移到 ≥100 点（正在打开）就对窗口 endEditing。
+// 关闭动画开头也会先设一次“打开位置”，此时侧边栏里若有键盘（搜索框）一并收起，符合预期。
 // 开关：Documents/compat_off_sidemenukb.flag 存在时关闭。
 // ----------------------------------------------------------------------------
-static IMP g_sidemenu_super_setHidden;
+static Class g_sidemenu_cls;   // 为空表示未启用
 static int g_sidemenu_notes;
 
-static void compat_sidemenu_setHidden(id self, SEL _cmd, BOOL hidden) {
-    BOOL was = ((BOOL (*)(id, SEL))objc_msgSend)(self, sel_registerName("isHidden"));
-    ((void (*)(id, SEL, BOOL))g_sidemenu_super_setHidden)(self, _cmd, hidden);
-    if (!was || hidden) return;
+static void compat_sidemenu_on_transform(id self, double old_tx, double new_tx) {
+    if (!g_sidemenu_cls) return;
+    if (!(old_tx < 1 && old_tx > -1) || new_tx < 100) return;
+    if (object_getClass(self) != g_sidemenu_cls &&
+        !((BOOL (*)(id, SEL, Class))objc_msgSend)(self, sel_registerName("isKindOfClass:"), g_sidemenu_cls)) return;
     id win = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("window"));
     if (!win) return;
     ((BOOL (*)(id, SEL, BOOL))objc_msgSend)(win, sel_registerName("endEditing:"), YES);
-    if (g_sidemenu_notes < 2) { g_sidemenu_notes++; ios16compat_note("[iOS16Compat] 侧边栏打开，已收起键盘"); }
+    if (g_sidemenu_notes < 3) { g_sidemenu_notes++; ios16compat_note("[iOS16Compat] 侧边栏打开，已收起键盘"); }
 }
 
 static void compat_install_sidemenu_kb(void *unused) {
     (void)unused;
     Class cls = objc_getClass("_TtC26ChatGPTConversationSidebarP33_FC3936E2D11059B6407035966D31C62134ModernSideMenuSurfaceContainerView");
     if (!cls) { ios16compat_note("[iOS16Compat] 侧边栏收键盘：找不到容器类，未启用"); return; }
-    SEL sel = sel_registerName("setHidden:");
-    g_sidemenu_super_setHidden = class_getMethodImplementation(class_getSuperclass(cls), sel);
-    if (!g_sidemenu_super_setHidden || !class_addMethod(cls, sel, (IMP)compat_sidemenu_setHidden, "v@:c")) {
-        ios16compat_note("[iOS16Compat] 侧边栏收键盘：容器类已有 setHidden:，未启用");
-        return;
-    }
-    ios16compat_note("[iOS16Compat] 侧边栏收键盘已启用");
+    if (!g_orig_uiview_set_transform) { ios16compat_note("[iOS16Compat] 侧边栏收键盘：平移钩子未安装，未启用"); return; }
+    g_sidemenu_cls = cls;
+    ios16compat_note("[iOS16Compat] 侧边栏收键盘已启用（按主界面平移判断）");
 }
 
 __attribute__((constructor))
