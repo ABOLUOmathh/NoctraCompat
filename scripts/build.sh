@@ -52,6 +52,7 @@ SWIFT_SRCS=(
   "$ROOT/Sources/SwiftCompat/CompatCharts17.swift"
   "$ROOT/Sources/SwiftCompat/CompatFormat18.swift"
   "$ROOT/Sources/SwiftCompat/CompatTapFallback.swift"
+  "$ROOT/Sources/SwiftCompat/CompatRegexBuilder17.swift"
 )
 
 xcrun --sdk iphoneos swiftc \
