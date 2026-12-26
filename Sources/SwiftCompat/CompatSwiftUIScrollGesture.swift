@@ -244,19 +244,33 @@ public struct CompatEmptyVisualEffect: CompatVisualEffect {
     public init() {}
 }
 
+/// visualEffect 闭包里叠加的效果，按调用顺序记录，取得视图尺寸后再换算成变换
+public enum CompatVisualEffectOp: Equatable {
+    case offset(CGFloat, CGFloat)
+    case scale(CGFloat, CGFloat, UnitPoint)
+    case rotation(Double, UnitPoint)
+    case opacity(Double)
+}
+
 public struct CompatAppliedVisualEffect: CompatVisualEffect {
-    public init() {}
+    public var ops: [CompatVisualEffectOp]
+    public init() { ops = [] }
+    public init(ops: [CompatVisualEffectOp]) { self.ops = ops }
 }
 
 extension CompatVisualEffect {
+    var _c_veOps: [CompatVisualEffectOp] { (self as? CompatAppliedVisualEffect)?.ops ?? [] }
+    func _c_veAdding(_ op: CompatVisualEffectOp) -> CompatAppliedVisualEffect {
+        CompatAppliedVisualEffect(ops: _c_veOps + [op])
+    }
     public func _c_layerEffect(_ shader: CompatShader, maxSampleOffset: CGSize, isEnabled: Bool = true) -> some CompatVisualEffect {
-        CompatAppliedVisualEffect()
+        CompatAppliedVisualEffect(ops: _c_veOps)
     }
     public func _c_scaleEffect(_ s: CGFloat, anchor: UnitPoint = .center) -> some CompatVisualEffect {
-        CompatAppliedVisualEffect()
+        _c_veAdding(.scale(s, s, anchor))
     }
     public func _c_rotationEffect(_ angle: Angle, anchor: UnitPoint = .center) -> some CompatVisualEffect {
-        CompatAppliedVisualEffect()
+        _c_veAdding(.rotation(angle.radians, anchor))
     }
     public func _c_rotation3DEffect(
         _ angle: Angle,
@@ -265,13 +279,71 @@ extension CompatVisualEffect {
         anchorZ: CGFloat = 0,
         perspective: CGFloat = 1
     ) -> some CompatVisualEffect {
-        CompatAppliedVisualEffect()
+        CompatAppliedVisualEffect(ops: _c_veOps)
     }
     public func _c_offset(x: CGFloat = 0, y: CGFloat = 0) -> some CompatVisualEffect {
-        CompatAppliedVisualEffect()
+        _c_veAdding(.offset(x, y))
     }
     public func _c_opacity(_ opacity: Double) -> some CompatVisualEffect {
-        CompatAppliedVisualEffect()
+        _c_veAdding(.opacity(opacity))
+    }
+}
+
+/// 换算结果：相对视图左上角的变换与不透明度
+struct CompatVisualEffectResult: Equatable {
+    var transform: CGAffineTransform = .identity
+    var opacity: Double = 1
+    var set = false
+    init() {}
+    init(ops: [CompatVisualEffectOp], size: CGSize) {
+        set = true
+        for op in ops {
+            switch op {
+            case let .offset(x, y):
+                transform = transform.concatenating(CGAffineTransform(translationX: x, y: y))
+            case let .scale(sx, sy, a):
+                let ax = a.x * size.width, ay = a.y * size.height
+                transform = transform.concatenating(CGAffineTransform(translationX: -ax, y: -ay))
+                    .concatenating(CGAffineTransform(scaleX: sx, y: sy))
+                    .concatenating(CGAffineTransform(translationX: ax, y: ay))
+            case let .rotation(r, a):
+                let ax = a.x * size.width, ay = a.y * size.height
+                transform = transform.concatenating(CGAffineTransform(translationX: -ax, y: -ay))
+                    .concatenating(CGAffineTransform(rotationAngle: r))
+                    .concatenating(CGAffineTransform(translationX: ax, y: ay))
+            case let .opacity(o):
+                opacity *= o
+            }
+        }
+    }
+}
+
+struct CompatVisualEffectKey: PreferenceKey {
+    static var defaultValue: CompatVisualEffectResult { CompatVisualEffectResult() }
+    static func reduce(value: inout CompatVisualEffectResult, nextValue: () -> CompatVisualEffectResult) {
+        let n = nextValue()
+        if n.set { value = n }
+    }
+}
+
+/// iOS 17 visualEffect：按视图自身几何计算效果，只影响绘制、不影响布局
+struct CompatVisualEffectModifier<E: CompatVisualEffect>: ViewModifier {
+    let effect: (CompatEmptyVisualEffect, GeometryProxy) -> E
+    @State private var result = CompatVisualEffectResult()
+    func body(content: Content) -> some View {
+        content
+            .transformPreference(CompatVisualEffectKey.self) { $0 = CompatVisualEffectResult() }
+            .transformEffect(result.transform)
+            .opacity(result.opacity)
+            .background(GeometryReader { proxy in
+                Color.clear.preference(
+                    key: CompatVisualEffectKey.self,
+                    value: CompatVisualEffectResult(ops: effect(CompatEmptyVisualEffect(), proxy)._c_veOps, size: proxy.size))
+            }.allowsHitTesting(false))
+            .onPreferenceChange(CompatVisualEffectKey.self) { v in
+                if v.set && v != result { result = v }
+            }
+            .transformPreference(CompatVisualEffectKey.self) { $0 = CompatVisualEffectResult() }
     }
 }
 
@@ -290,7 +362,7 @@ extension View {
     public func _c_visualEffect<E: CompatVisualEffect>(
         _ effect: @escaping @Sendable (CompatEmptyVisualEffect, GeometryProxy) -> E
     ) -> some View {
-        self
+        self.modifier(CompatVisualEffectModifier(effect: effect))
     }
 
     public func _c_contentMargins(

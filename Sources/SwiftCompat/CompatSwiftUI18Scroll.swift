@@ -457,7 +457,7 @@ extension CompatScrollTransitionConfiguration.Threshold {
 
 extension CompatVisualEffect {
     public func _c_scaleEffect(x: CGFloat = 1, y: CGFloat = 1, anchor: UnitPoint = .center) -> some CompatVisualEffect {
-        CompatAppliedVisualEffect()
+        _c_veAdding(.scale(x, y, anchor))
     }
 }
 
