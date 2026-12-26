@@ -146,6 +146,79 @@ private final class CompatUpdateTarget: NSObject {
     public func _setHandler(_ handler: AnyObject?, error: UnsafeMutableRawPointer?) -> Bool { true }
 }
 
+// MARK: UIStandardTextCursorView（iOS 17 的标准文本光标视图）
+// 以前由构建脚本生成继承 NSObject 的占位类，ChatGPT 在听写时布局文本视图会 alloc + initWithFrame:
+// → 无法识别的方法 → 闪退。这里给出真正的 UIView：tintColor 填充的竖条，可闪烁。
+
+@objc(UIStandardTextCursorView) open class CompatStandardTextCursorView: UIView {
+    private static let blinkKey = "compat.cursor.blink"
+
+    public override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = tintColor
+        layer.cornerRadius = 1
+    }
+
+    public required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        isUserInteractionEnabled = false
+    }
+
+    open override func tintColorDidChange() {
+        super.tintColorDidChange()
+        backgroundColor = tintColor
+    }
+
+    @objc open var isBlinking: Bool = false {
+        didSet { if isBlinking != oldValue { resetBlinkAnimation() } }
+    }
+
+    @objc open func resetBlinkAnimation() {
+        layer.removeAnimation(forKey: Self.blinkKey)
+        layer.opacity = 1
+        guard isBlinking else { return }
+        let a = CAKeyframeAnimation(keyPath: "opacity")
+        a.values = [1, 1, 0, 0, 1]
+        a.keyTimes = [0, 0.45, 0.5, 0.95, 1]
+        a.duration = 1.0
+        a.repeatCount = .infinity
+        a.beginTime = CACurrentMediaTime() + 0.5   // 系统光标在移动后先常亮一会再闪
+        layer.add(a, forKey: Self.blinkKey)
+    }
+
+    open override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, isBlinking { resetBlinkAnimation() }
+    }
+}
+
+// MARK: UITextSelectionDisplayInteraction（iOS 17 的选区/光标显示交互）
+// 与 UIStandardTextCursorView 配套；以前也是 NSObject 占位，initWithTextInput:delegate: 会闪退。
+// iOS 16 上文本控件自己绘制光标和选区，这里只提供可安装、可调用的交互对象，不额外绘制。
+
+@objc(UITextSelectionDisplayInteraction) public final class CompatTextSelectionDisplayInteraction: NSObject, UIInteraction {
+    @objc public private(set) weak var view: UIView?
+    @objc public private(set) weak var textInput: AnyObject?
+    @objc public private(set) weak var delegate: AnyObject?
+    @objc(activated) public var isActivated: Bool = false
+    @objc public var cursorView: UIView = CompatStandardTextCursorView(frame: .zero)
+    @objc public var highlightView: UIView = UIView(frame: .zero)
+    @objc public var handleViews: [UIView] = []
+
+    @objc(initWithTextInput:delegate:)
+    public init(textInput: AnyObject, delegate: AnyObject) {
+        self.textInput = textInput
+        self.delegate = delegate
+        super.init()
+    }
+
+    public func willMove(to view: UIView?) {}
+    public func didMove(to view: UIView?) { self.view = view }
+    @objc public func setNeedsSelectionUpdate() {}
+    @objc public func layoutManagedSubviews() {}
+}
+
 // MARK: ASWebAuthenticationSession 的回调描述（iOS 17.4）
 
 @objc(ASWebAuthenticationSessionCallback) public final class CompatWebAuthCallback: NSObject {

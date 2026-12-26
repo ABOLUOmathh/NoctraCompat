@@ -183,7 +183,15 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
             t.inSheet = false
             var sv: UIView? = touch.view
             while let c = sv {
-                if NSStringFromClass(type(of: c)) == "UIDropShadowView" { t.inSheet = true; break }
+                if NSStringFromClass(type(of: c)) == "UIDropShadowView" {
+                    // 全屏弹出（如 ChatGPT 主界面）的外框也是 UIDropShadowView，但它不是 sheet：
+                    // 若当作 sheet，输入栏的“模型/听写/语音”一排小按钮会被图标行兜底抢走，
+                    // 而听写按钮的动作在 SwiftUI 手势里、无障碍激活无效 → 点麦克风没反应。
+                    let f = c.convert(c.bounds, to: window)
+                    let full = f.minY < 1 && f.height >= window.bounds.height - 1
+                    t.inSheet = !full
+                    break
+                }
                 sv = c.superview
             }
             var v = touch.view
