@@ -172,7 +172,7 @@ private final class CompatUpdateTarget: NSObject {
 
     // ObjC 名称与系统一致：@property (getter=isBlinking) BOOL blinking → isBlinking / setBlinking:
     private var _blinking = false
-    open var isBlinking: Bool {
+    @objc open var isBlinking: Bool {
         @objc(isBlinking) get { _blinking }
         @objc(setBlinking:) set {
             let changed = newValue != _blinking
@@ -210,7 +210,7 @@ private final class CompatUpdateTarget: NSObject {
     @objc public private(set) weak var delegate: AnyObject?
     // @property (getter=isActivated) BOOL activated → isActivated / setActivated:
     private var _activated = false
-    public var isActivated: Bool {
+    @objc public var isActivated: Bool {
         @objc(isActivated) get { _activated }
         @objc(setActivated:) set { _activated = newValue }
     }
