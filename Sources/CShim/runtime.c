@@ -1880,6 +1880,45 @@ static const char *k_wk_polyfill_js =
 "if(typeof self.requestIdleCallback!=='function'){self.requestIdleCallback=function(cb){var s=Date.now();return setTimeout(function(){cb({didTimeout:false,timeRemaining:function(){return Math.max(0,50-(Date.now()-s))}})},1)};self.cancelIdleCallback=function(id){clearTimeout(id)}}"
 "}catch(e){}})();";
 
+// 小组件 HTML 里的模块脚本用了 iOS 16.3 JavaScriptCore 解析不了的语法（类静态块 static{…}、正则后行断言字面量），
+// 整段脚本因此报 SyntaxError，“健康”等连接器小组件显示“此页面加载时间过长”。宿主页（skybridge）通过 MessagePort
+// 把 {html} 发给沙箱 iframe，这里在发送前把这两种语法改写成等价写法：静态块→静态字段里的箭头函数，
+// 后行断言→运行时 new RegExp（失败时去掉后行断言）。只改含这两种语法的 html，其他消息不动。
+static const char *k_wk_syntaxfix_js =
+"(function(){if(window.__cFixHooked)return;window.__cFixHooked=1;\n"
+"function __cFixSyntax(src) {\n"
+"  var out = '', i = 0, n = src.length, sb = 0;\n"
+"  function skipStr(j, q) { j++; while (j < n) { var c = src[j]; if (c === '\\\\') { j += 2; continue; } if (c === q) return j + 1; if (q === '`' && c === '$' && src[j + 1] === '{') { j = skipBraces(j + 1); continue; } j++; } return j; }\n"
+"  function skipRe(j) { j++; var cls = false; while (j < n) { var c = src[j]; if (c === '\\\\') { j += 2; continue; } if (c === '[') cls = true; else if (c === ']') cls = false; else if (c === '/' && !cls) { j++; while (j < n && /[a-z]/.test(src[j])) j++; return j; } else if (c === '\\n') return j; j++; } return j; }\n"
+"  function skipBraces(j) { var d = 0; while (j < n) { var c = src[j];\n"
+"      if (c === '\"' || c === \"'\" || c === '`') { j = skipStr(j, c); continue; }\n"
+"      if (c === '/' && src[j + 1] === '/') { while (j < n && src[j] !== '\\n') j++; continue; }\n"
+"      if (c === '/' && src[j + 1] === '*') { j = src.indexOf('*/', j + 2); j = j < 0 ? n : j + 2; continue; }\n"
+"      if (c === '/') { var k = j - 1; while (k >= 0 && /\\s/.test(src[k])) k--; if (k < 0 || /[(,=:[!&|?{};+\\-*%<>~^]/.test(src[k]) || /\\b(return|typeof|case|do|else|in|of|void|yield|await)$/.test(src.slice(Math.max(0, k - 6), k + 1))) { j = skipRe(j); continue; } }\n"
+"      if (c === '{') d++; else if (c === '}') { d--; if (d === 0) return j + 1; }\n"
+"      j++; } return j; }\n"
+"  var re = /static\\s*\\{|\\/\\(\\?<[=!]/g, m;\n"
+"  while ((m = re.exec(src))) {\n"
+"    var at = m.index, k = at - 1; while (k >= 0 && /\\s/.test(src[k])) k--;\n"
+"    if (m[0][0] === 's') {\n"
+"      if (k < 0 || '};{'.indexOf(src[k]) < 0 || /[\\w$.]/.test(src[at - 1] || '')) continue;\n"
+"      var open = src.indexOf('{', at), end = skipBraces(open);\n"
+"      out += src.slice(i, at) + 'static __csb' + (sb++) + '=(()=>{' + src.slice(open + 1, end - 1) + '})();';\n"
+"      i = end; re.lastIndex = end;\n"
+"    } else {\n"
+"      if (k >= 0 && /[\\w$)\\]]/.test(src[k]) && !/\\b(return|typeof|case|in|of)$/.test(src.slice(Math.max(0, k - 6), k + 1))) continue;\n"
+"      var e = skipRe(at), lit = src.slice(at, e), last = lit.lastIndexOf('/');\n"
+"      var body = lit.slice(1, last), flags = lit.slice(last + 1);\n"
+"      out += src.slice(i, at) + '(function(s,f){try{return new RegExp(s,f)}catch(x){return new RegExp(s.replace(/\\\\(\\\\?<[=!](?:\\\\\\\\.|\\\\[(?:\\\\\\\\.|[^\\\\]])*\\\\]|[^()])*\\\\)/g,\"\"),f)}})(' + JSON.stringify(body) + ',\"' + flags + '\")';\n"
+"      i = e; re.lastIndex = e;\n"
+"    }\n"
+"  }\n"
+"  return i === 0 ? src : out + src.slice(i);\n"
+"}\n"
+"var NEED=/static\\s*\\{|\\/\\(\\?<[=!]/;var pp=MessagePort.prototype.postMessage;\n"
+"MessagePort.prototype.postMessage=function(d){try{if(Array.isArray(d))for(var i=0;i<d.length;i++){var o=d[i];if(o&&typeof o.html==='string'&&NEED.test(o.html))o.html=__cFixSyntax(o.html)}}catch(e){}return pp.apply(this,arguments)};\n"
+"})();\n";
+
 static IMP g_orig_wk_init_frame_config;
 static id g_wk_polyfill_script;
 static int g_wk_polyfill_notes;
@@ -1891,7 +1930,7 @@ static void compat_wk_add_polyfill(id config) {
     id scripts = ((id (*)(id, SEL))objc_msgSend)(ucc, sel_registerName("userScripts"));
     if (scripts && ((BOOL (*)(id, SEL, id))objc_msgSend)(scripts, sel_registerName("containsObject:"), g_wk_polyfill_script)) return;
     ((void (*)(id, SEL, id))objc_msgSend)(ucc, sel_registerName("addUserScript:"), g_wk_polyfill_script);
-    if (g_wk_polyfill_notes < 2) { g_wk_polyfill_notes++; ios16compat_note("[iOS16Compat] 网页已补齐新 JS 接口（Promise.withResolvers 等）"); }
+    if (g_wk_polyfill_notes < 2) { g_wk_polyfill_notes++; ios16compat_note("[iOS16Compat] 网页已补齐新 JS 接口与语法改写（Promise.withResolvers、静态块等）"); }
 }
 
 static id compat_wk_init_frame_config(id self, SEL _cmd, compat_rect_t frame, id config) {
@@ -1904,7 +1943,11 @@ static void compat_install_wk_polyfill(void *unused) {
     Class cls = objc_getClass("WKWebView");
     Class us = objc_getClass("WKUserScript");
     if (!cls || !us) { ios16compat_note("[iOS16Compat] 网页接口补齐：WebKit 未加载，未启用"); return; }
-    CFStringRef src = CFStringCreateWithCString(NULL, k_wk_polyfill_js, kCFStringEncodingUTF8);
+    char *js = malloc(strlen(k_wk_polyfill_js) + strlen(k_wk_syntaxfix_js) + 2);
+    if (!js) return;
+    strcpy(js, k_wk_polyfill_js); strcat(js, "\n"); strcat(js, k_wk_syntaxfix_js);
+    CFStringRef src = CFStringCreateWithCString(NULL, js, kCFStringEncodingUTF8);
+    free(js);
     id script = ((id (*)(id, SEL))objc_msgSend)((id)us, sel_registerName("alloc"));
     // injectionTime 0 = 文档开始；forMainFrameOnly NO = 所有 frame（含跨域 iframe）
     script = ((id (*)(id, SEL, id, long, BOOL))objc_msgSend)(script, sel_registerName("initWithSource:injectionTime:forMainFrameOnly:"), (id)src, 0, NO);
@@ -1914,7 +1957,7 @@ static void compat_install_wk_polyfill(void *unused) {
     Method m = class_getInstanceMethod(cls, sel_registerName("initWithFrame:configuration:"));
     if (!m) { ios16compat_note("[iOS16Compat] 网页接口补齐：找不到 initWithFrame:configuration:"); return; }
     g_orig_wk_init_frame_config = method_setImplementation(m, (IMP)compat_wk_init_frame_config);
-    ios16compat_note("[iOS16Compat] 网页接口补齐已启用");
+    ios16compat_note("[iOS16Compat] 网页接口补齐与语法改写已启用");
 }
 
 __attribute__((constructor))
