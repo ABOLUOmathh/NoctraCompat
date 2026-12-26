@@ -1,4 +1,4 @@
-// iOS 17/18 新增的 ObjC 类：应用按类名直接引用，这里用同名类提供可工作的实现
+// iOS 17/18 新增的 ObjC 类：应用按类名直接引用，这里用同名类提供可工作的实现（不再用 NSObject 占位）
 import Foundation
 import QuartzCore
 import UIKit
