@@ -1880,7 +1880,6 @@ static const char *k_wk_polyfill_js =
 "if(typeof self.requestIdleCallback!=='function'){self.requestIdleCallback=function(cb){var s=Date.now();return setTimeout(function(){cb({didTimeout:false,timeRemaining:function(){return Math.max(0,50-(Date.now()-s))}})},1)};self.cancelIdleCallback=function(id){clearTimeout(id)}}"
 "}catch(e){}})();";
 
-typedef struct { double x, y, w, h; } compat_rect_t;   // 与 CGRect 同布局（4 个 double）
 static IMP g_orig_wk_init_frame_config;
 static id g_wk_polyfill_script;
 static int g_wk_polyfill_notes;
