@@ -1,5 +1,6 @@
 import Foundation
 import StoreKit
+import UIKit
 import MusicKit
 
 // ============================================================================
@@ -15,6 +16,12 @@ public enum CompatAppStore {
         public static var production: Environment { .init(raw: 0) }
         public static var sandbox: Environment { .init(raw: 1) }
         public static var xcode: Environment { .init(raw: 2) }
+    }
+
+    /// AppStore.requestReview(in:)（iOS 16）：iOS 14 起的 SKStoreReviewController 同名接口
+    @MainActor
+    public static func requestReview(in scene: UIWindowScene) {
+        SKStoreReviewController.requestReview(in: scene)
     }
 }
 

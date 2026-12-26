@@ -283,6 +283,8 @@ public struct CompatShader {
         public static func _float(_ x: Float) -> Argument { .init(kind: 1) }
         public static func _float2(_ x: Float, _ y: Float) -> Argument { .init(kind: 2) }
         public static func color(_ color: Color) -> Argument { .init(kind: 3) }
+        // Rex 1.3.1 build 3 起用到（iOS 17 新接口）；与其它参数一样只记录，不参与渲染
+        public static func image(_ image: Image) -> Argument { .init(kind: 4) }
     }
     public init() {}
 }

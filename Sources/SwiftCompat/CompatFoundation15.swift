@@ -88,6 +88,10 @@ public struct CompatDuration: Sendable, Equatable, Comparable {
         return _fromComponents(seconds: secInt, attoseconds: attoInt)
     }
 
+    public static func == (lhs: CompatDuration, rhs: CompatDuration) -> Bool {
+        lhs._high == rhs._high && lhs._low == rhs._low
+    }
+
     public static func < (lhs: CompatDuration, rhs: CompatDuration) -> Bool {
         if lhs._high != rhs._high { return lhs._high < rhs._high }
         return lhs._low < rhs._low
@@ -299,9 +303,10 @@ extension Locale {
         public init(_ identifier: String) { self.identifier = identifier }
     }
 
-    public struct CompatScript: Equatable, Hashable {
+    public struct CompatScript: Equatable, Hashable, ExpressibleByStringLiteral {
         public let identifier: String
         public init(_ identifier: String) { self.identifier = identifier }
+        public init(stringLiteral value: String) { self.identifier = value }
     }
 
     public struct CompatLanguage: Equatable {
@@ -326,11 +331,46 @@ extension Locale {
         public var maximalIdentifier: String {
             NSLocale.canonicalLocaleIdentifier(from: identifier)
         }
+
+        /// Locale.Language.Components（iOS 16）：语言代码、文字、地区三项，可读写
+        public struct Components {
+            public var languageCode: CompatLanguageCode?
+            public var script: CompatScript?
+            public var region: CompatRegion?
+
+            public init(identifier: String) {
+                let comps = NSLocale.components(fromLocaleIdentifier: identifier)
+                languageCode = comps[NSLocale.Key.languageCode.rawValue].map { CompatLanguageCode($0) }
+                script = comps[NSLocale.Key.scriptCode.rawValue].map { CompatScript($0) }
+                region = comps[NSLocale.Key.countryCode.rawValue].map { CompatRegion($0) }
+            }
+
+            /// 合成 ICU 标识，例如 zh_Hans_CN
+            var _identifier: String {
+                var dict: [String: String] = [:]
+                if let v = languageCode?.identifier { dict[NSLocale.Key.languageCode.rawValue] = v }
+                if let v = script?.identifier { dict[NSLocale.Key.scriptCode.rawValue] = v }
+                if let v = region?.identifier { dict[NSLocale.Key.countryCode.rawValue] = v }
+                return NSLocale.localeIdentifier(fromComponents: dict)
+            }
+        }
     }
 
     public struct CompatComponents {
-        public let identifier: String
+        public var identifier: String
         public init(identifier: String) { self.identifier = identifier }
+
+        public var languageComponents: CompatLanguage.Components {
+            get { CompatLanguage.Components(identifier: identifier) }
+            set {
+                var dict = NSLocale.components(fromLocaleIdentifier: identifier)
+                for key in [NSLocale.Key.languageCode, .scriptCode, .countryCode] { dict.removeValue(forKey: key.rawValue) }
+                if let v = newValue.languageCode?.identifier { dict[NSLocale.Key.languageCode.rawValue] = v }
+                if let v = newValue.script?.identifier { dict[NSLocale.Key.scriptCode.rawValue] = v }
+                if let v = newValue.region?.identifier { dict[NSLocale.Key.countryCode.rawValue] = v }
+                identifier = NSLocale.localeIdentifier(fromComponents: dict)
+            }
+        }
     }
 
     public init(_c_components components: CompatComponents) {
