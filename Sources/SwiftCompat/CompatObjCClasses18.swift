@@ -170,14 +170,21 @@ private final class CompatUpdateTarget: NSObject {
         backgroundColor = tintColor
     }
 
-    @objc open var isBlinking: Bool = false {
-        didSet { if isBlinking != oldValue { resetBlinkAnimation() } }
+    // ObjC 名称与系统一致：@property (getter=isBlinking) BOOL blinking → isBlinking / setBlinking:
+    private var _blinking = false
+    open var isBlinking: Bool {
+        @objc(isBlinking) get { _blinking }
+        @objc(setBlinking:) set {
+            let changed = newValue != _blinking
+            _blinking = newValue
+            if changed { resetBlinkAnimation() }
+        }
     }
 
     @objc open func resetBlinkAnimation() {
         layer.removeAnimation(forKey: Self.blinkKey)
         layer.opacity = 1
-        guard isBlinking else { return }
+        guard _blinking else { return }
         let a = CAKeyframeAnimation(keyPath: "opacity")
         a.values = [1, 1, 0, 0, 1]
         a.keyTimes = [0, 0.45, 0.5, 0.95, 1]
@@ -189,7 +196,7 @@ private final class CompatUpdateTarget: NSObject {
 
     open override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, isBlinking { resetBlinkAnimation() }
+        if window != nil, _blinking { resetBlinkAnimation() }
     }
 }
 
@@ -201,7 +208,12 @@ private final class CompatUpdateTarget: NSObject {
     @objc public private(set) weak var view: UIView?
     @objc public private(set) weak var textInput: AnyObject?
     @objc public private(set) weak var delegate: AnyObject?
-    @objc(activated) public var isActivated: Bool = false
+    // @property (getter=isActivated) BOOL activated → isActivated / setActivated:
+    private var _activated = false
+    public var isActivated: Bool {
+        @objc(isActivated) get { _activated }
+        @objc(setActivated:) set { _activated = newValue }
+    }
     @objc public var cursorView: UIView = CompatStandardTextCursorView(frame: .zero)
     @objc public var highlightView: UIView = UIView(frame: .zero)
     @objc public var handleViews: [UIView] = []
