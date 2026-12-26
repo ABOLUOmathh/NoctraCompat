@@ -1857,3 +1857,71 @@ static void compat_schedule_sidemenu_kb(void) {
     if (!strstr(getprogname() ?: "", "ChatGPT")) return;
     dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_sidemenu_kb);
 }
+
+// MARK: 网页新 JS 接口补齐（iOS 16 的 WebKit 较旧）
+// ChatGPT 的连接器小组件（如“健康”）在沙箱 iframe 里运行，脚本用了 Promise.withResolvers（iOS 17.4 起才有），
+// 在 iOS 16 上抛 TypeError，小组件不渲染，最后显示“此页面加载时间过长”。这里在每个 WKWebView 创建时
+// 加一段文档开始时运行、作用于所有 frame 的脚本，只在缺失时补上几个新接口；系统已有的不动。
+static const char *k_wk_polyfill_js =
+"(function(){try{"
+"var D=function(o,n,v){if(!(n in o))Object.defineProperty(o,n,{configurable:true,writable:true,value:v})};"
+"D(Promise,'withResolvers',function(){var r,j;var p=new this(function(a,b){r=a;j=b});return{promise:p,resolve:r,reject:j}});"
+"D(Object,'groupBy',function(it,f){var o=Object.create(null),i=0;for(var v of it){var k=f(v,i++);(o[k]||(o[k]=[])).push(v)}return o});"
+"D(Map,'groupBy',function(it,f){var m=new Map(),i=0;for(var v of it){var k=f(v,i++);var a=m.get(k);if(!a)m.set(k,a=[]);a.push(v)}return m});"
+"D(Array,'fromAsync',async function(it,f,t){var out=[],i=0;if(it!=null&&it[Symbol.asyncIterator]){for await(var v of it)out.push(f?await f.call(t,v,i++):v)}else{for(var w of Array.from(it)){w=await w;out.push(f?await f.call(t,w,i++):w)}}return out});"
+"var S=Set.prototype,K=function(o){return o instanceof Set?o:new Set(Array.isArray(o)||!(o&&o.keys)?o:Array.from(o.keys()))};"
+"D(S,'union',function(o){var r=new Set(this);for(var v of K(o))r.add(v);return r});"
+"D(S,'intersection',function(o){var k=K(o),r=new Set();for(var v of this)if(k.has(v))r.add(v);return r});"
+"D(S,'difference',function(o){var k=K(o),r=new Set();for(var v of this)if(!k.has(v))r.add(v);return r});"
+"D(S,'symmetricDifference',function(o){var k=K(o),r=new Set(this);for(var v of k){if(this.has(v))r.delete(v);else r.add(v)}return r});"
+"D(S,'isSubsetOf',function(o){var k=K(o);for(var v of this)if(!k.has(v))return false;return true});"
+"D(S,'isSupersetOf',function(o){for(var v of K(o))if(!this.has(v))return false;return true});"
+"D(S,'isDisjointFrom',function(o){var k=K(o);for(var v of this)if(k.has(v))return false;return true});"
+"if(typeof self.requestIdleCallback!=='function'){self.requestIdleCallback=function(cb){var s=Date.now();return setTimeout(function(){cb({didTimeout:false,timeRemaining:function(){return Math.max(0,50-(Date.now()-s))}})},1)};self.cancelIdleCallback=function(id){clearTimeout(id)}}"
+"}catch(e){}})();";
+
+typedef struct { double x, y, w, h; } compat_rect_t;   // 与 CGRect 同布局（4 个 double）
+static IMP g_orig_wk_init_frame_config;
+static id g_wk_polyfill_script;
+static int g_wk_polyfill_notes;
+
+static void compat_wk_add_polyfill(id config) {
+    if (!config || !g_wk_polyfill_script) return;
+    id ucc = ((id (*)(id, SEL))objc_msgSend)(config, sel_registerName("userContentController"));
+    if (!ucc) return;
+    id scripts = ((id (*)(id, SEL))objc_msgSend)(ucc, sel_registerName("userScripts"));
+    if (scripts && ((BOOL (*)(id, SEL, id))objc_msgSend)(scripts, sel_registerName("containsObject:"), g_wk_polyfill_script)) return;
+    ((void (*)(id, SEL, id))objc_msgSend)(ucc, sel_registerName("addUserScript:"), g_wk_polyfill_script);
+    if (g_wk_polyfill_notes < 2) { g_wk_polyfill_notes++; ios16compat_note("[iOS16Compat] 网页已补齐新 JS 接口（Promise.withResolvers 等）"); }
+}
+
+static id compat_wk_init_frame_config(id self, SEL _cmd, compat_rect_t frame, id config) {
+    compat_wk_add_polyfill(config);
+    return ((id (*)(id, SEL, compat_rect_t, id))g_orig_wk_init_frame_config)(self, _cmd, frame, config);
+}
+
+static void compat_install_wk_polyfill(void *unused) {
+    (void)unused;
+    Class cls = objc_getClass("WKWebView");
+    Class us = objc_getClass("WKUserScript");
+    if (!cls || !us) { ios16compat_note("[iOS16Compat] 网页接口补齐：WebKit 未加载，未启用"); return; }
+    CFStringRef src = CFStringCreateWithCString(NULL, k_wk_polyfill_js, kCFStringEncodingUTF8);
+    id script = ((id (*)(id, SEL))objc_msgSend)((id)us, sel_registerName("alloc"));
+    // injectionTime 0 = 文档开始；forMainFrameOnly NO = 所有 frame（含跨域 iframe）
+    script = ((id (*)(id, SEL, id, long, BOOL))objc_msgSend)(script, sel_registerName("initWithSource:injectionTime:forMainFrameOnly:"), (id)src, 0, NO);
+    CFRelease(src);
+    if (!script) return;
+    g_wk_polyfill_script = script;
+    Method m = class_getInstanceMethod(cls, sel_registerName("initWithFrame:configuration:"));
+    if (!m) { ios16compat_note("[iOS16Compat] 网页接口补齐：找不到 initWithFrame:configuration:"); return; }
+    g_orig_wk_init_frame_config = method_setImplementation(m, (IMP)compat_wk_init_frame_config);
+    ios16compat_note("[iOS16Compat] 网页接口补齐已启用");
+}
+
+__attribute__((constructor))
+static void compat_schedule_wk_polyfill(void) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/compat_off_wkpolyfill.flag", getenv("HOME") ?: "");
+    if (access(path, F_OK) == 0) return;
+    dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_wk_polyfill);
+}
