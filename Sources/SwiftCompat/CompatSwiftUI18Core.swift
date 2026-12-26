@@ -933,6 +933,17 @@ private struct CompatListSectionSpacingEnvKey: EnvironmentKey {
     static var defaultValue: ListSectionSpacing? { nil }
 }
 
+// View.listSectionSpacing(_:)：iOS 16 的 SwiftUI 里有同名函数（未正式启用），它写出的
+// ModifiedContent<Self, _EnvironmentKeyWritingModifier<ListSectionSpacing?>> 不完整，复制视图时读到
+// 栈上残留值 → swift_retain(0x3/0xb) 闪退（ChatGPT 侧边栏点“Codex”）。打包时强制改绑到这里，
+// 函数与不透明返回类型描述符都由兼容库提供；iOS 16 的列表不读该设置，只记入兼容环境键。
+@available(iOS 17.0, *)
+extension View {
+    public func _c_listSectionSpacing(_ spacing: ListSectionSpacing) -> some View {
+        environment(\._c_listSectionSpacing, spacing)
+    }
+}
+
 @available(iOS 17.0, *)
 extension EnvironmentValues {
     public var _c_listSectionSpacing: ListSectionSpacing? {
