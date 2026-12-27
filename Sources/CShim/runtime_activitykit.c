@@ -96,7 +96,13 @@ static int ak_write_ptr(uintptr_t addr, uintptr_t value) {
 
 // 处理一个已加载的镜像：返回改绑个数，*missing 记录兼容库里找不到替身的个数
 // doAK：把 ActivityKit 的绑定全部改到替身；doFill：k_fill_null_161 里的符号为空时补上（force 时不为空也补，测试用）
+// doConst：__swiftImmortalRefCount（Swift 永久对象引用计数，iOS 17 运行库才导出的绝对值符号）。兼容库若以绝对值符号导出它，
+// iOS 16.0 的 dyld 生成启动缓存时会断言失败（unencodeable absolute symbol value，高两位须为 0 或 3），
+// 所以打包时改成指向 libswiftCore 的弱导入（iOS 16 上绑定为空），这里把空槽写成常量
+#define AK_IMMORTAL_NAME "__swiftImmortalRefCount"
+#define AK_IMMORTAL_VALUE 0x80000004ffffffffULL
 static int ak_rebind_image(const struct mach_header_64 *mh, const char *path, void *self, int doAK, int doFill, int force,
+                           int doConst, int *constFilled,
                            int *filled, int *missing, char *firstMissing, size_t fmLen) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) return 0;
@@ -152,7 +158,7 @@ static int ak_rebind_image(const struct mach_header_64 *mh, const char *path, vo
     }
     int done = 0;
     if (!fixOff || (uint64_t)fixOff + fixSize > size) goto out;
-    if (!doFill && !akOrd) goto out;
+    if (!doFill && !akOrd && !doConst) goto out;
 
     const uint8_t *fx = base + fixOff;
     const struct ak_chained_header *hdr = (const struct ak_chained_header *)fx;
@@ -203,7 +209,11 @@ static int ak_rebind_image(const struct mach_header_64 *mh, const char *path, vo
                             addend += ((const uint64_t *)imports)[idx * 2 + 1];
                         }
                     }
-                    if (doFill && libOrd != akOrd && ak_in_fill_list(symbols + nameOff)) {
+                    if (doConst && strcmp(symbols + nameOff, AK_IMMORTAL_NAME) == 0) {
+                        uintptr_t where = (uintptr_t)mh + segOffset + off;
+                        if (*(volatile uintptr_t *)where == (uintptr_t)addend &&
+                            ak_write_ptr(where, (uintptr_t)(AK_IMMORTAL_VALUE + addend))) (*constFilled)++;
+                    } else if (doFill && libOrd != akOrd && ak_in_fill_list(symbols + nameOff)) {
                         uintptr_t where = (uintptr_t)mh + segOffset + off;
                         if (force || *(volatile uintptr_t *)where == 0) {
                             const char *name = symbols + nameOff;
@@ -239,9 +249,10 @@ static void compat_activitykit_stub(void) {
     void *real = dlopen(AK_PATH, RTLD_NOLOAD | RTLD_LAZY);
     int doAK = force || !real || !ak_os_at_least(16, 2);
     int doFill = force || !ak_os_at_least(16, 1);
-    if (!doAK && !doFill) return;
+    int doConst = !ak_os_at_least(17, 0);
+    if (!doAK && !doFill && !doConst) return;
     void *self = ak_self_handle();
-    int total = 0, missing = 0, images = 0, filled = 0;
+    int total = 0, missing = 0, images = 0, filled = 0, constFilled = 0;
     char firstMissing[200] = {0};
     uint32_t n = _dyld_image_count();
     for (uint32_t i = 0; i < n; i++) {
@@ -250,7 +261,7 @@ static void compat_activitykit_stub(void) {
             strstr(path, "/procursus/") || strstr(path, "libiOS16Compat")) continue;
         const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(i);
         if (!mh || mh->magic != MH_MAGIC_64) continue;
-        int c = ak_rebind_image(mh, path, self, doAK, doFill, force, &filled, &missing, firstMissing, sizeof firstMissing);
+        int c = ak_rebind_image(mh, path, self, doAK, doFill, force, doConst, &constFilled, &filled, &missing, firstMissing, sizeof firstMissing);
         if (c) images++;
         total += c;
     }
@@ -263,6 +274,10 @@ static void compat_activitykit_stub(void) {
     }
     if (doFill) {
         snprintf(msg, sizeof msg, "[iOS16Compat] iOS 16.1 新增接口补齐（%s）：补上 %d 处", force ? "测试开关" : "系统低于 16.1", filled);
+        ios16compat_note(msg);
+    }
+    if (doConst && constFilled) {
+        snprintf(msg, sizeof msg, "[iOS16Compat] Swift 永久对象引用计数已补 %d 处", constFilled);
         ios16compat_note(msg);
     }
 }
