@@ -328,3 +328,21 @@ static void compat_share_ext_openurl_diag(void) {
     if (m2) g_ext_orig_ctx_openurl = method_setImplementation(m2, (IMP)compat_ext_ctx_openurl);
     ios16compat_note(m ? "[iOS16Compat] 分享扩展跳转诊断日志已启用" : "[iOS16Compat] 分享扩展跳转诊断：找不到 UIApplication 跳转方法");
 }
+
+// MARK: Activity<A>.activities 不依赖类型信息的替身
+// 16.0.3 真机：登录后回到前台时 ChatGPT 用类型名构造 Activity<某属性类型> 的元数据，得到空（16.0 的 dyld 生成启动缓存时
+// ActivityKit 的协议地址为空，运行库认定属性类型不遵循 ActivityAttributes），再调 activities，Swift 替身从空元数据
+// 读泛型参数（[x20, #0x50]）闪退。这里直接以系统符号名实现：不读 x20，返回 Swift 的空数组（永久对象，不需要引用计数）。
+extern char _swiftEmptyArrayStorage[];
+static int g_ak_activities_notes = 0;
+__attribute__((visibility("default"))) void *ak_activities_getter(void) __asm__("_$s11ActivityKit0A0C10activitiesSayACyxGGvgZ");
+void *ak_activities_getter(void) {
+    void *selfType;
+    __asm__ volatile("mov %0, x20" : "=r"(selfType));
+    if (g_ak_activities_notes < 2) {
+        g_ak_activities_notes++;
+        ios16compat_note(selfType ? "[iOS16Compat] ActivityKit 替身：activities 返回空列表"
+                                  : "[iOS16Compat] ActivityKit 替身：activities 调用时类型元数据为空（已返回空列表，不闪退）");
+    }
+    return _swiftEmptyArrayStorage;
+}
