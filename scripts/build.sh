@@ -73,7 +73,7 @@ xcrun --sdk iphoneos swiftc \
 echo "==> [3/5] 自动匹配生成 Apple 符号别名表"
 python3 "$ROOT/scripts/make_aliases.py" \
   "$ROOT/required_symbols.txt" \
-  "$BUILD/runtime.o,$BUILD/core_shims.o,$BUILD/runtime18.o" \
+  "$BUILD/runtime.o,$BUILD/core_shims.o,$BUILD/runtime18.o,$BUILD/diag18.o,$BUILD/runtime_activitykit.o" \
   "$BUILD/SwiftCompat.o" \
   "$BUILD/aliases.txt" \
   "$BUILD/fallback.S" \
