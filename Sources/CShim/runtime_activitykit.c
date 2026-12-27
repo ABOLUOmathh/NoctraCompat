@@ -281,3 +281,50 @@ static void compat_activitykit_stub(void) {
         ios16compat_note(msg);
     }
 }
+
+// MARK: 分享扩展跳回主程序的诊断日志
+// 分享扩展通过响应链找到 UIApplication 并调用 openURL:options:completionHandler: 跳回 ChatGPT。
+// 用户分享后主程序没读入图片，而手动打开同一链接能读入，所以记下扩展实际发出的链接和系统回调的结果。
+#include <objc/message.h>
+#include <objc/runtime.h>
+
+static IMP g_ext_orig_openurl = NULL;
+static IMP g_ext_orig_ctx_openurl = NULL;
+
+static const char *ext_url_cstr(id url) {
+    if (!url) return "(空)";
+    id s = ((id (*)(id, SEL))objc_msgSend)(url, sel_registerName("absoluteString"));
+    const char *c = s ? ((const char *(*)(id, SEL))objc_msgSend)(s, sel_registerName("UTF8String")) : NULL;
+    return c ? c : "(无法读取)";
+}
+
+static void ext_log_url(const char *via, id url, int hasCompletion) {
+    char msg[360];
+    snprintf(msg, sizeof msg, "[iOS16Compat] 分享扩展请求打开链接（%s）：%.200s，%s回调", via, ext_url_cstr(url),
+             hasCompletion ? "有" : "无");
+    ios16compat_note(msg);
+}
+
+static void compat_ext_app_openurl(id self, SEL _cmd, id url, id options, id completion) {
+    ext_log_url("UIApplication", url, completion != nil);
+    ((void (*)(id, SEL, id, id, id))g_ext_orig_openurl)(self, _cmd, url, options, completion);
+}
+
+static void compat_ext_ctx_openurl(id self, SEL _cmd, id url, id completion) {
+    ext_log_url("NSExtensionContext", url, completion != nil);
+    ((void (*)(id, SEL, id, id))g_ext_orig_ctx_openurl)(self, _cmd, url, completion);
+}
+
+__attribute__((constructor))
+static void compat_share_ext_openurl_diag(void) {
+    const char *prog = getprogname();
+    if (!prog || !strstr(prog, "ShareExtension")) return;
+    if (ak_flag("compat_off_sharediag.flag")) return;
+    Class app = objc_getClass("UIApplication");
+    Method m = app ? class_getInstanceMethod(app, sel_registerName("openURL:options:completionHandler:")) : NULL;
+    if (m) g_ext_orig_openurl = method_setImplementation(m, (IMP)compat_ext_app_openurl);
+    Class ctx = objc_getClass("NSExtensionContext");
+    Method m2 = ctx ? class_getInstanceMethod(ctx, sel_registerName("openURL:completionHandler:")) : NULL;
+    if (m2) g_ext_orig_ctx_openurl = method_setImplementation(m2, (IMP)compat_ext_ctx_openurl);
+    ios16compat_note(m ? "[iOS16Compat] 分享扩展跳转诊断日志已启用" : "[iOS16Compat] 分享扩展跳转诊断：找不到 UIApplication 跳转方法");
+}
