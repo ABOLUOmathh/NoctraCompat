@@ -1,0 +1,229 @@
+// MARK: iOS 16.0/16.1 上把 ActivityKit 的绑定改指到兼容库替身
+// ChatGPT 强链接 ActivityKit（实时活动）。这个库 iOS 16.1 才有，App 用到的 ActivityContent 等接口 16.2 才有。
+// 打包时 ActivityKit 已改成弱链接：16.0 上 dyld 把它的所有符号绑定为空，16.1 上缺 16.2 的那部分。
+// 这里在兼容库初始化时（早于 App 自己的初始化代码）检查：
+//   系统没有 ActivityKit，或系统低于 16.2，或文稿目录有 compat_force_akstub.flag（在高版本系统上测试替身用）
+// 满足任一条件，就从磁盘读出 App 里每个二进制的绑定表，把所有 ActivityKit 符号的绑定位置
+// 全部改成兼容库导出的同名替身（CompatActivityKit16.swift），只用替身，不和真库混用。
+// 16.2 及以上且有 ActivityKit 时什么也不做，继续用系统的实时活动。
+// 开关：Documents/compat_off_akstub.flag 存在时关闭。
+
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <mach-o/dyld.h>
+#include <mach-o/fat.h>
+#include <mach-o/loader.h>
+#include <mach/mach.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+
+extern void ios16compat_note(const char *text);
+
+#define AK_PATH "/System/Library/Frameworks/ActivityKit.framework/ActivityKit"
+
+#ifndef LC_DYLD_CHAINED_FIXUPS
+#define LC_DYLD_CHAINED_FIXUPS 0x80000034
+#endif
+
+struct ak_chained_header {
+    uint32_t fixups_version, starts_offset, imports_offset, symbols_offset, imports_count, imports_format, symbols_format;
+};
+
+struct ak_seg {
+    uint64_t vmaddr, fileoff, filesize;
+};
+
+static int ak_flag(const char *name) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/%s", getenv("HOME") ?: "", name);
+    return access(path, F_OK) == 0;
+}
+
+static int ak_os_at_least(int maj, int min) {
+    char buf[32] = {0};
+    size_t n = sizeof buf - 1;
+    if (sysctlbyname("kern.osproductversion", buf, &n, NULL, 0) != 0) return 1;
+    int a = 0, b = 0;
+    sscanf(buf, "%d.%d", &a, &b);
+    return a > maj || (a == maj && b >= min);
+}
+
+// 自己（兼容库）的句柄，用来按名字找替身符号
+static void *ak_self_handle(void) {
+    Dl_info info;
+    if (!dladdr((const void *)&ak_self_handle, &info) || !info.dli_fname) return NULL;
+    return dlopen(info.dli_fname, RTLD_NOLOAD | RTLD_LAZY);
+}
+
+static int ak_write_ptr(uintptr_t addr, uintptr_t value) {
+    vm_address_t page = addr & ~(vm_address_t)(vm_page_size - 1);
+    kern_return_t kr = vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE);
+    if (kr != KERN_SUCCESS) {
+        kr = vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+        if (kr != KERN_SUCCESS) return 0;
+    }
+    *(volatile uintptr_t *)addr = value;
+    return 1;
+}
+
+// 处理一个已加载的镜像：返回改绑个数，*missing 记录兼容库里找不到替身的个数
+static int ak_rebind_image(const struct mach_header_64 *mh, const char *path, void *self, int *missing, char *firstMissing, size_t fmLen) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < (off_t)sizeof(struct mach_header_64)) { close(fd); return 0; }
+    const uint8_t *file = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (file == MAP_FAILED) return 0;
+
+    const uint8_t *base = file;
+    uint64_t size = (uint64_t)st.st_size;
+    uint32_t magic = *(const uint32_t *)file;
+    if (magic == FAT_CIGAM || magic == FAT_MAGIC) {
+        const struct fat_header *fh = (const struct fat_header *)file;
+        uint32_t n = OSSwapBigToHostInt32(fh->nfat_arch);
+        const struct fat_arch *fa = (const struct fat_arch *)(fh + 1);
+        base = NULL;
+        for (uint32_t i = 0; i < n; i++) {
+            if (OSSwapBigToHostInt32((uint32_t)fa[i].cputype) == CPU_TYPE_ARM64) {
+                base = file + OSSwapBigToHostInt32(fa[i].offset);
+                size = OSSwapBigToHostInt32(fa[i].size);
+                break;
+            }
+        }
+        if (!base) { munmap((void *)file, (size_t)st.st_size); return 0; }
+    }
+    const struct mach_header_64 *fmh = (const struct mach_header_64 *)base;
+    if (fmh->magic != MH_MAGIC_64) { munmap((void *)file, (size_t)st.st_size); return 0; }
+
+    struct ak_seg segs[16];
+    int nseg = 0, ord = 0, akOrd = 0;
+    uint64_t textVm = 0;
+    uint32_t fixOff = 0, fixSize = 0;
+    const uint8_t *lc = base + sizeof(struct mach_header_64);
+    for (uint32_t i = 0; i < fmh->ncmds; i++) {
+        const struct load_command *c = (const struct load_command *)lc;
+        if (c->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *sc = (const struct segment_command_64 *)c;
+            if (strcmp(sc->segname, "__TEXT") == 0) textVm = sc->vmaddr;
+            if (nseg < 16) { segs[nseg].vmaddr = sc->vmaddr; segs[nseg].fileoff = sc->fileoff; segs[nseg].filesize = sc->filesize; nseg++; }
+        } else if (c->cmd == LC_LOAD_DYLIB || c->cmd == LC_LOAD_WEAK_DYLIB || c->cmd == LC_REEXPORT_DYLIB ||
+                   c->cmd == LC_LOAD_UPWARD_DYLIB || c->cmd == LC_LAZY_LOAD_DYLIB) {
+            ord++;
+            const struct dylib_command *dc = (const struct dylib_command *)c;
+            const char *name = (const char *)c + dc->dylib.name.offset;
+            if (strcmp(name, AK_PATH) == 0) akOrd = ord;
+        } else if (c->cmd == LC_DYLD_CHAINED_FIXUPS) {
+            const struct linkedit_data_command *ld = (const struct linkedit_data_command *)c;
+            fixOff = ld->dataoff;
+            fixSize = ld->datasize;
+        }
+        lc += c->cmdsize;
+    }
+    int done = 0;
+    if (!akOrd || !fixOff || (uint64_t)fixOff + fixSize > size) goto out;
+
+    const uint8_t *fx = base + fixOff;
+    const struct ak_chained_header *hdr = (const struct ak_chained_header *)fx;
+    const uint8_t *imports = fx + hdr->imports_offset;
+    const char *symbols = (const char *)fx + hdr->symbols_offset;
+    const uint8_t *starts = fx + hdr->starts_offset;
+    uint32_t segCount = *(const uint32_t *)starts;
+    const uint32_t *segInfoOff = (const uint32_t *)(starts + 4);
+
+    for (uint32_t s = 0; s < segCount; s++) {
+        if (!segInfoOff[s]) continue;
+        const uint8_t *si = starts + segInfoOff[s];
+        uint16_t pageSize = *(const uint16_t *)(si + 4);
+        uint16_t ptrFmt = *(const uint16_t *)(si + 6);
+        uint64_t segOffset = *(const uint64_t *)(si + 8);
+        uint16_t pageCount = *(const uint16_t *)(si + 20);
+        const uint16_t *pageStart = (const uint16_t *)(si + 22);
+        if (ptrFmt != 2 && ptrFmt != 6) continue;  // DYLD_CHAINED_PTR_64 / DYLD_CHAINED_PTR_64_OFFSET
+        // 找到这个段在文件里的位置
+        uint64_t segFile = 0;
+        int found = 0;
+        for (int k = 0; k < nseg; k++) {
+            if (segs[k].vmaddr - textVm == segOffset) { segFile = segs[k].fileoff; found = 1; break; }
+        }
+        if (!found) continue;
+        for (uint16_t p = 0; p < pageCount; p++) {
+            if (pageStart[p] == 0xFFFF) continue;
+            uint64_t off = (uint64_t)p * pageSize + pageStart[p];
+            for (;;) {
+                if (segFile + off + 8 > size) break;
+                uint64_t raw = *(const uint64_t *)(base + segFile + off);
+                if (raw >> 63) {
+                    uint32_t idx = (uint32_t)(raw & 0xFFFFFF);
+                    uint64_t addend = (raw >> 24) & 0xFF;
+                    int libOrd = 0;
+                    uint32_t nameOff = 0;
+                    if (idx < hdr->imports_count) {
+                        if (hdr->imports_format == 1) {
+                            uint32_t v = ((const uint32_t *)imports)[idx];
+                            libOrd = (int8_t)(v & 0xFF); nameOff = v >> 9;
+                        } else if (hdr->imports_format == 2) {
+                            uint32_t v = ((const uint32_t *)imports)[idx * 2];
+                            libOrd = (int8_t)(v & 0xFF); nameOff = v >> 9;
+                            addend += (uint64_t)(int64_t)((const int32_t *)imports)[idx * 2 + 1];
+                        } else if (hdr->imports_format == 3) {
+                            uint64_t v = ((const uint64_t *)imports)[idx * 2];
+                            libOrd = (int16_t)(v & 0xFFFF); nameOff = (uint32_t)(v >> 32);
+                            addend += ((const uint64_t *)imports)[idx * 2 + 1];
+                        }
+                    }
+                    if (libOrd == akOrd) {
+                        const char *name = symbols + nameOff;
+                        void *sym = self ? dlsym(self, name[0] == '_' ? name + 1 : name) : NULL;
+                        if (sym) {
+                            if (ak_write_ptr((uintptr_t)mh + segOffset + off, (uintptr_t)sym + addend)) done++;
+                        } else {
+                            if (*missing == 0 && firstMissing) snprintf(firstMissing, fmLen, "%s", name);
+                            (*missing)++;
+                        }
+                    }
+                }
+                uint64_t next = (raw >> 51) & 0xFFF;
+                if (!next) break;
+                off += next * 4;
+            }
+        }
+    }
+out:
+    munmap((void *)file, (size_t)st.st_size);
+    return done;
+}
+
+__attribute__((constructor))
+static void compat_activitykit_stub(void) {
+    if (ak_flag("compat_off_akstub.flag")) return;
+    int force = ak_flag("compat_force_akstub.flag");
+    void *real = dlopen(AK_PATH, RTLD_NOLOAD | RTLD_LAZY);
+    int need = force || !real || !ak_os_at_least(16, 2);
+    if (!need) return;
+    void *self = ak_self_handle();
+    int total = 0, missing = 0, images = 0;
+    char firstMissing[200] = {0};
+    uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n; i++) {
+        const char *path = _dyld_get_image_name(i);
+        if (!path || strncmp(path, "/System/", 8) == 0 || strncmp(path, "/usr/", 5) == 0 || strstr(path, "/var/jb/") ||
+            strstr(path, "/procursus/") || strstr(path, "libiOS16Compat")) continue;
+        const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(i);
+        if (!mh || mh->magic != MH_MAGIC_64) continue;
+        int c = ak_rebind_image(mh, path, self, &missing, firstMissing, sizeof firstMissing);
+        if (c) images++;
+        total += c;
+    }
+    char msg[400];
+    snprintf(msg, sizeof msg, "[iOS16Compat] ActivityKit 替身已启用（%s）：%d 个镜像改绑 %d 处，缺替身 %d 处%s%s",
+             force ? "测试开关" : (!real ? "系统没有 ActivityKit" : "系统低于 16.2"), images, total, missing,
+             missing ? "，例如 " : "", missing ? firstMissing : "");
+    ios16compat_note(msg);
+}

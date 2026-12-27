@@ -10,6 +10,15 @@ from pathlib import Path
 
 # NoctraCompat 兼容类型 -> Apple 原生模块.类型名映射（按长度降序，避免前缀误替换）
 TYPE_MAP = [
+    # iOS 16.0 没有的 ActivityKit 替身（CompatActivityKit16.swift）；CompatActivity 是其余几个的前缀，必须排在最后
+    ("NoctraCompat.CompatActivityAuthorizationInfo", "ActivityKit.ActivityAuthorizationInfo"),
+    ("NoctraCompat.CompatActivityUIDismissalPolicy", "ActivityKit.ActivityUIDismissalPolicy"),
+    ("NoctraCompat.CompatActivityAttributes", "ActivityKit.ActivityAttributes"),
+    ("NoctraCompat.CompatAlertConfiguration", "ActivityKit.AlertConfiguration"),
+    ("NoctraCompat.CompatActivityContent", "ActivityKit.ActivityContent"),
+    ("NoctraCompat.CompatActivityState", "ActivityKit.ActivityState"),
+    ("NoctraCompat.CompatPushType", "ActivityKit.PushType"),
+    ("NoctraCompat.CompatActivity", "ActivityKit.Activity"),
     # iOS 18 Foundation 日期格式（CompatFormat18.swift）
     ("NoctraCompat.CompatAnchoredRelativeFormatStyle", "Foundation.Date.AnchoredRelativeFormatStyle"),
     ("NoctraCompat.CompatDateFormatStyleAttributed", "Foundation.Date.FormatStyle.Attributed"),
