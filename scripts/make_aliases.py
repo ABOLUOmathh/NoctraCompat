@@ -176,6 +176,13 @@ TYPE_MAP = [
 
 # 方法/标签还原规则
 NAME_FIXUPS = [
+    # ActivityKit 替身的协议遵循归 ActivityKit（须在末尾通用的 in SwiftUI 规则之前）
+    ("ActivityKit.Activity<A>.ActivityStateUpdates.Iterator : Swift.AsyncIteratorProtocol in NoctraCompat", "ActivityKit.Activity<A>.ActivityStateUpdates.Iterator : Swift.AsyncIteratorProtocol in ActivityKit"),
+    ("ActivityKit.Activity<A>.ContentUpdates.Iterator : Swift.AsyncIteratorProtocol in NoctraCompat", "ActivityKit.Activity<A>.ContentUpdates.Iterator : Swift.AsyncIteratorProtocol in ActivityKit"),
+    ("ActivityKit.Activity<A>.PushTokenUpdates.Iterator : Swift.AsyncIteratorProtocol in NoctraCompat", "ActivityKit.Activity<A>.PushTokenUpdates.Iterator : Swift.AsyncIteratorProtocol in ActivityKit"),
+    ("ActivityKit.Activity<A>.PushTokenUpdates : Swift.AsyncSequence in NoctraCompat", "ActivityKit.Activity<A>.PushTokenUpdates : Swift.AsyncSequence in ActivityKit"),
+    ("ActivityKit.ActivityAuthorizationInfo.ActivityEnablementUpdates.Iterator : Swift.AsyncIteratorProtocol in NoctraCompat", "ActivityKit.ActivityAuthorizationInfo.ActivityEnablementUpdates.Iterator : Swift.AsyncIteratorProtocol in ActivityKit"),
+    ("ActivityKit.ActivityState : Swift.Equatable in NoctraCompat", "ActivityKit.ActivityState : Swift.Equatable in ActivityKit"),
     # Foundation 日期格式：属性在类型本身上，一致性归 Foundation
     ("(extension in NoctraCompat):Foundation.Date.FormatStyle._c_attributedStyle", "Foundation.Date.FormatStyle.attributedStyle"),
     ("Foundation.Date.AnchoredRelativeFormatStyle : Foundation.FormatStyle in NoctraCompat", "Foundation.Date.AnchoredRelativeFormatStyle : Foundation.FormatStyle in Foundation"),
