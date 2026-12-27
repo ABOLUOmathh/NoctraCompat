@@ -8,6 +8,7 @@
 // 16.2 及以上且有 ActivityKit 时什么也不做，继续用系统的实时活动。
 // 开关：Documents/compat_off_akstub.flag 存在时关闭。
 
+#include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
@@ -39,8 +40,17 @@ struct ak_chained_header {
 static const char *const k_fill_null_161[] = {
     "_$s7SwiftUI4ViewPAAE10fontDesignyQrAA4FontV0E0OSgF",
     "_$s7SwiftUI4ViewPAAE10fontDesignyQrAA4FontV0E0OSgFQOMQ",
+    // SKAdNetwork 4.0：头文件标 iOS 16.0，实际 16.1 才发布（16.0.3 真机 dyld 报 Symbol not found）
+    "_SKAdNetworkCoarseConversionValueHigh",
+    "_SKAdNetworkCoarseConversionValueMedium",
+    "_SKAdNetworkCoarseConversionValueLow",
     NULL,
 };
+
+// 上面 3 个常量的兼容值（只在 16.0 上补进空槽；用到它们的 updatePostbackConversionValue:coarseValue: 是 16.1 接口，App 会先判断版本）
+__attribute__((visibility("default"))) const CFStringRef SKAdNetworkCoarseConversionValueHigh = CFSTR("high");
+__attribute__((visibility("default"))) const CFStringRef SKAdNetworkCoarseConversionValueMedium = CFSTR("medium");
+__attribute__((visibility("default"))) const CFStringRef SKAdNetworkCoarseConversionValueLow = CFSTR("low");
 
 static int ak_in_fill_list(const char *name) {
     for (int i = 0; k_fill_null_161[i]; i++) if (strcmp(name, k_fill_null_161[i]) == 0) return 1;
