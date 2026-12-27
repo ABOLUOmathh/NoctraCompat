@@ -758,8 +758,22 @@ extension Path {
 // MARK: UIKit 手势嵌入
 
 public struct CompatUIGestureRecognizerRepresentableCoordinateSpaceConverter {
-    weak var recognizer: UIGestureRecognizer?
-    weak var view: UIView?
+    /// 识别器和视图放在共享的引用对象里：应用在 makeCoordinator(converter:) 时会存下换算器的拷贝，
+    /// 而识别器是在那之后才创建的。若直接存在结构体里，应用那份拷贝的识别器永远为空，location(in:) 恒为 (0,0)
+    /// （ChatGPT 语音模式的“结束语音通话”等按压跟踪按钮因此点不动）。
+    final class Storage {
+        weak var recognizer: UIGestureRecognizer?
+        weak var view: UIView?
+    }
+    let storage = Storage()
+    var recognizer: UIGestureRecognizer? {
+        get { storage.recognizer }
+        nonmutating set { storage.recognizer = newValue }
+    }
+    var view: UIView? {
+        get { storage.view }
+        nonmutating set { storage.view = newValue }
+    }
 
     public func location<T: CompatCoordinateSpaceProtocol>(in space: T) -> CGPoint {
         guard let recognizer else { return .zero }
@@ -837,7 +851,7 @@ private struct CompatGestureHost<R: CompatUIGestureRecognizerRepresentable>: UIV
         let view = CompatGestureAnchor()
         view.backgroundColor = .clear
         let box = context.coordinator
-        var converter = CompatUIGestureRecognizerRepresentableCoordinateSpaceConverter()
+        let converter = CompatUIGestureRecognizerRepresentableCoordinateSpaceConverter()
         converter.view = view
         let coordinator = gesture.makeCoordinator(converter: converter)
         let recognizer = gesture.makeUIGestureRecognizer(context: R.Context(coordinator: coordinator, converter: converter))
