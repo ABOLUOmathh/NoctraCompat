@@ -35,6 +35,18 @@ struct ak_chained_header {
     uint32_t fixups_version, starts_offset, imports_offset, symbols_offset, imports_count, imports_format, symbols_format;
 };
 
+// iOS 16.1 才有的个别符号：打包时改成弱导入，16.0 上绑定为空，这里补成兼容库同名实现（16.1+ 不动）
+static const char *const k_fill_null_161[] = {
+    "_$s7SwiftUI4ViewPAAE10fontDesignyQrAA4FontV0E0OSgF",
+    "_$s7SwiftUI4ViewPAAE10fontDesignyQrAA4FontV0E0OSgFQOMQ",
+    NULL,
+};
+
+static int ak_in_fill_list(const char *name) {
+    for (int i = 0; k_fill_null_161[i]; i++) if (strcmp(name, k_fill_null_161[i]) == 0) return 1;
+    return 0;
+}
+
 struct ak_seg {
     uint64_t vmaddr, fileoff, filesize;
 };
@@ -73,7 +85,9 @@ static int ak_write_ptr(uintptr_t addr, uintptr_t value) {
 }
 
 // 处理一个已加载的镜像：返回改绑个数，*missing 记录兼容库里找不到替身的个数
-static int ak_rebind_image(const struct mach_header_64 *mh, const char *path, void *self, int *missing, char *firstMissing, size_t fmLen) {
+// doAK：把 ActivityKit 的绑定全部改到替身；doFill：k_fill_null_161 里的符号为空时补上（force 时不为空也补，测试用）
+static int ak_rebind_image(const struct mach_header_64 *mh, const char *path, void *self, int doAK, int doFill, int force,
+                           int *filled, int *missing, char *firstMissing, size_t fmLen) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) return 0;
     struct stat st;
@@ -127,7 +141,8 @@ static int ak_rebind_image(const struct mach_header_64 *mh, const char *path, vo
         lc += c->cmdsize;
     }
     int done = 0;
-    if (!akOrd || !fixOff || (uint64_t)fixOff + fixSize > size) goto out;
+    if (!fixOff || (uint64_t)fixOff + fixSize > size) goto out;
+    if (!doFill && !akOrd) goto out;
 
     const uint8_t *fx = base + fixOff;
     const struct ak_chained_header *hdr = (const struct ak_chained_header *)fx;
@@ -178,7 +193,14 @@ static int ak_rebind_image(const struct mach_header_64 *mh, const char *path, vo
                             addend += ((const uint64_t *)imports)[idx * 2 + 1];
                         }
                     }
-                    if (libOrd == akOrd) {
+                    if (doFill && libOrd != akOrd && ak_in_fill_list(symbols + nameOff)) {
+                        uintptr_t where = (uintptr_t)mh + segOffset + off;
+                        if (force || *(volatile uintptr_t *)where == 0) {
+                            const char *name = symbols + nameOff;
+                            void *sym = self ? dlsym(self, name + 1) : NULL;
+                            if (sym && ak_write_ptr(where, (uintptr_t)sym + addend)) (*filled)++;
+                        }
+                    } else if (doAK && akOrd && libOrd == akOrd) {
                         const char *name = symbols + nameOff;
                         void *sym = self ? dlsym(self, name[0] == '_' ? name + 1 : name) : NULL;
                         if (sym) {
@@ -205,10 +227,11 @@ static void compat_activitykit_stub(void) {
     if (ak_flag("compat_off_akstub.flag")) return;
     int force = ak_flag("compat_force_akstub.flag");
     void *real = dlopen(AK_PATH, RTLD_NOLOAD | RTLD_LAZY);
-    int need = force || !real || !ak_os_at_least(16, 2);
-    if (!need) return;
+    int doAK = force || !real || !ak_os_at_least(16, 2);
+    int doFill = force || !ak_os_at_least(16, 1);
+    if (!doAK && !doFill) return;
     void *self = ak_self_handle();
-    int total = 0, missing = 0, images = 0;
+    int total = 0, missing = 0, images = 0, filled = 0;
     char firstMissing[200] = {0};
     uint32_t n = _dyld_image_count();
     for (uint32_t i = 0; i < n; i++) {
@@ -217,13 +240,19 @@ static void compat_activitykit_stub(void) {
             strstr(path, "/procursus/") || strstr(path, "libiOS16Compat")) continue;
         const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(i);
         if (!mh || mh->magic != MH_MAGIC_64) continue;
-        int c = ak_rebind_image(mh, path, self, &missing, firstMissing, sizeof firstMissing);
+        int c = ak_rebind_image(mh, path, self, doAK, doFill, force, &filled, &missing, firstMissing, sizeof firstMissing);
         if (c) images++;
         total += c;
     }
-    char msg[400];
-    snprintf(msg, sizeof msg, "[iOS16Compat] ActivityKit 替身已启用（%s）：%d 个镜像改绑 %d 处，缺替身 %d 处%s%s",
-             force ? "测试开关" : (!real ? "系统没有 ActivityKit" : "系统低于 16.2"), images, total, missing,
-             missing ? "，例如 " : "", missing ? firstMissing : "");
-    ios16compat_note(msg);
+    char msg[480];
+    if (doAK) {
+        snprintf(msg, sizeof msg, "[iOS16Compat] ActivityKit 替身已启用（%s）：%d 个镜像改绑 %d 处，缺替身 %d 处%s%s",
+                 force ? "测试开关" : (!real ? "系统没有 ActivityKit" : "系统低于 16.2"), images, total, missing,
+                 missing ? "，例如 " : "", missing ? firstMissing : "");
+        ios16compat_note(msg);
+    }
+    if (doFill) {
+        snprintf(msg, sizeof msg, "[iOS16Compat] iOS 16.1 新增接口补齐（%s）：补上 %d 处", force ? "测试开关" : "系统低于 16.1", filled);
+        ios16compat_note(msg);
+    }
 }

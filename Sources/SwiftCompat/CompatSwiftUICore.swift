@@ -52,6 +52,15 @@ extension Text {
     }
 }
 
+// View.fontDesign(_:) 也是 iOS 16.1 才有。打包时只改成弱导入，16.0 上为空时由 runtime_activitykit.c 补成这里的实现
+// （16.1 及以上仍用系统原版）。16.0 没有按视图设置字体样式的接口，这里原样返回，只是字体样式不变。
+// 目标: _$s7SwiftUI4ViewPAAE10fontDesignyQrAA4FontV0E0OSgF (+QOMQ)
+extension View {
+    public func _c_fontDesign(_ design: Font.Design?) -> some View {
+        return self
+    }
+}
+
 // ----------------------------------------------------------------------------
 // 2. View.onChange(of:initial:_:) 两个重载 (Noctra 中 383 处调用!)
 //    目标:

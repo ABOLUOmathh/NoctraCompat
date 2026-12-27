@@ -1459,3 +1459,5 @@ _$s11ActivityKit8PushTypeV5tokenACvgZ
 _$s11ActivityKit8PushTypeVMa
 _$s11ActivityKit8PushTypeVMn
 _$s12ContentState11ActivityKit0C10AttributesPTl
+_$s7SwiftUI4ViewPAAE10fontDesignyQrAA4FontV0E0OSgF
+_$s7SwiftUI4ViewPAAE10fontDesignyQrAA4FontV0E0OSgFQOMQ
