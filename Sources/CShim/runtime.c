@@ -211,6 +211,10 @@ typedef struct {
 } compat_cmtime_t;
 
 static id compat_ret_self(id self, SEL _cmd) { return self; }
+// AVCaptureEventInteraction（iOS 17.2+，相机页让音量键/操作按钮当快门）在 iOS 16 是替身空类：
+// 初始化只返回自身、不接管按键（iOS 16 本来就没有这个功能），作为 UIInteraction 加到视图上时什么也不做
+static id compat_ret_self_1(id self, SEL _cmd, id a) { (void)a; return self; }
+static id compat_ret_self_2(id self, SEL _cmd, id a, id b) { (void)a; (void)b; return self; }
 static void *compat_ret_null_ptr(id self, SEL _cmd) { return NULL; }
 static void compat_noop_cmtime(id self, SEL _cmd, compat_cmtime_t t) { (void)t; }
 
@@ -962,6 +966,17 @@ static void compat_install_ios17_methods(void) {
         ADD("setStrokeColor:", compat_noop_1, "v@:@");
         ADD("strokeWidth", compat_ret_double_0, "d@:");
         ADD("setStrokeWidth:", compat_noop_double, "v@:d");
+    }
+    if ((c = objc_getClass("Compat_AVCaptureEventInteraction"))) {
+        Protocol *ip = objc_getProtocol("UIInteraction");
+        if (ip) class_addProtocol(c, ip);
+        ADD("initWithEventHandler:", compat_ret_self_1, "@@:@?");
+        ADD("initWithPrimaryEventHandler:secondaryEventHandler:", compat_ret_self_2, "@@:@?@?");
+        ADD("isEnabled", compat_ret_no, "c@:");
+        ADD("setEnabled:", compat_noop_bool, "v@:c");
+        ADD("view", compat_ret_nil, "@@:");
+        ADD("willMoveToView:", compat_noop_1, "v@:@");
+        ADD("didMoveToView:", compat_noop_1, "v@:@");
     }
     if ((c = objc_getClass("JSValue"))) ADD("toInt64", compat_js_int64, "q@:");
 #undef ADD
