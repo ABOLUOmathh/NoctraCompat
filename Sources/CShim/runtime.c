@@ -1873,6 +1873,61 @@ static void compat_schedule_sidemenu_kb(void) {
     dispatch_async_f(dispatch_get_main_queue(), NULL, compat_install_sidemenu_kb);
 }
 
+// MARK: 聊天消息列表布局失效防递归
+// 别人在 iOS 16.6.1 上的闪退：ChatCompositionalLayout 重写的 invalidateLayoutWithContext: 回调到 MessagesViewController，
+// 那里懒创建 UICollectionViewDiffableDataSource；iOS 16 的 setDataSource: 会同步再次让布局失效，又进到同一个重写，
+// 数据源还没建好又建一次，无限递归直到栈溢出。这里在同一线程里已经处在这个重写中时，嵌套的那次只调父类实现
+// （UICollectionViewCompositionalLayout 自己的失效逻辑照常执行），外层创建完数据源后流程照旧。
+// 开关：Documents/compat_off_layoutreentry.flag 存在时关闭。
+static IMP g_orig_chat_layout_invalidate = NULL;
+static Class g_chat_layout_cls = NULL;
+static _Thread_local int g_chat_layout_depth = 0;
+static int g_chat_layout_notes = 0;
+
+static void compat_chat_layout_invalidate(id self, SEL _cmd, id context) {
+    if (g_chat_layout_depth > 0) {
+        Class sup = class_getSuperclass(g_chat_layout_cls);
+        IMP simp = sup ? class_getMethodImplementation(sup, _cmd) : NULL;
+        if (g_chat_layout_notes < 3) {
+            g_chat_layout_notes++;
+            char msg[160];
+            snprintf(msg, sizeof msg, "[iOS16Compat] 消息列表布局失效重入（第 %d 层），嵌套这次只走父类实现，避免无限递归", g_chat_layout_depth + 1);
+            ios16compat_note(msg);
+        }
+        if (simp) ((void (*)(id, SEL, id))simp)(self, _cmd, context);
+        return;
+    }
+    g_chat_layout_depth++;
+    ((void (*)(id, SEL, id))g_orig_chat_layout_invalidate)(self, _cmd, context);
+    g_chat_layout_depth--;
+}
+
+static void compat_install_chat_layout_guard(void *unused) {
+    if (g_orig_chat_layout_invalidate) return;
+    Class cls = objc_getClass("_TtC25ChatGPTMessagesCollection23ChatCompositionalLayout");
+    if (!cls) {
+        if (!unused) { dispatch_async_f(dispatch_get_main_queue(), (void *)1, compat_install_chat_layout_guard); return; }
+        ios16compat_note("[iOS16Compat] 消息列表防递归：找不到布局类，未启用");
+        return;
+    }
+    SEL sel = sel_registerName("invalidateLayoutWithContext:");
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return;
+    g_chat_layout_cls = cls;
+    g_orig_chat_layout_invalidate = compat_swizzle_class_only(cls, sel, (IMP)compat_chat_layout_invalidate, method_getTypeEncoding(m));
+    if (!g_orig_chat_layout_invalidate) { ios16compat_note("[iOS16Compat] 消息列表防递归：替换失败"); return; }
+    ios16compat_note("[iOS16Compat] 消息列表布局失效防递归已启用");
+}
+
+__attribute__((constructor))
+static void compat_schedule_chat_layout_guard(void) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/compat_off_layoutreentry.flag", getenv("HOME") ?: "");
+    if (access(path, F_OK) == 0) return;
+    if (!strstr(getprogname() ?: "", "ChatGPT")) return;
+    compat_install_chat_layout_guard(NULL);
+}
+
 // MARK: 网页新 JS 接口补齐（iOS 16 的 WebKit 较旧）
 // ChatGPT 的连接器小组件（如“健康”）在沙箱 iframe 里运行，脚本用了 Promise.withResolvers（iOS 17.4 起才有），
 // 在 iOS 16 上抛 TypeError，小组件不渲染，最后显示“此页面加载时间过长”。这里在每个 WKWebView 创建时
