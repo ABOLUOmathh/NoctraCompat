@@ -232,7 +232,14 @@ extension UIColor {
 extension UIImage {
     @_silgen_name("$sSo7UIImageC5UIKitE8resourceAB21DeveloperToolsSupport13ImageResourceV_tcfC")
     public static func _compatInit(resource: CompatImageResource) -> UIImage {
-        UIImage(named: resource.name, in: resource.bundle, compatibleWith: nil) ?? UIImage()
+        let image = UIImage(named: resource.name, in: resource.bundle, compatibleWith: nil) ?? UIImage()
+        // 符号图按模板处理（UIKit 对符号的默认做法）。iOS 16 的 SwiftUI 用 Image(uiImage:) 包“自动”模式的符号时按原色绘制，
+        // 符号原色是黑色：ChatGPT 定时任务/资料空间/自定义/探索等页导航栏的菜单图标在深色背景上看不见。
+        // 应用需要原色时会自己再调 withRenderingMode(.alwaysOriginal)，不受影响。
+        if image.isSymbolImage && image.renderingMode == .automatic && !CompatSwitch.off("symboltpl") {
+            return image.withRenderingMode(.alwaysTemplate)
+        }
+        return image
     }
 }
 
