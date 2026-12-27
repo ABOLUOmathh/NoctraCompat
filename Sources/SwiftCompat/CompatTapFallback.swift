@@ -14,6 +14,7 @@ import ObjectiveC
 // 正常能点的按钮 SwiftUI 不会判定失败，因此不受影响。
 //
 // 文稿目录存在 compat_off_tapfallback.flag 时不安装（A/B 对比用）。
+// 被遮挡判断（compat_off_tapocclusion 关闭）：按钮属于宿主里的 UIKit 子视图、但触摸没落进该子视图时不激活。
 // ============================================================================
 
 @_silgen_name("ios16compat_note") private func compatTapNote(_ text: UnsafePointer<CChar>)
@@ -21,6 +22,7 @@ import ObjectiveC
 private final class CompatTapTracker {
     weak var touch: UITouch?
     weak var host: UIView?
+    weak var hitView: UIView?   // 实际接住这次触摸的视图（hitTest 结果）
     var start = CGPoint.zero
     var startTime: TimeInterval = 0
     var swiftUIFailed = false
@@ -153,11 +155,48 @@ private func compatIconRowButtonAt(host: UIView, screenPoint sp: CGPoint) -> NSO
     return hasNeighbor ? el : nil
 }
 
-private func compatTapFallbackFire(host: UIView, window: UIWindow, point: CGPoint) {
+/// 无障碍元素所属的 UIView：元素本身是视图就是它，否则沿 accessibilityContainer 往上找
+private func compatOwningView(_ el: NSObject) -> UIView? {
+    var cur: Any? = el
+    for _ in 0..<40 {
+        if let v = cur as? UIView { return v }
+        guard let o = cur as? NSObject else { return nil }
+        if let e = o as? UIAccessibilityElement { cur = e.accessibilityContainer; continue }
+        if o.responds(to: NSSelectorFromString("accessibilityContainer")) {
+            cur = o.value(forKey: "accessibilityContainer"); continue
+        }
+        return nil
+    }
+    return nil
+}
+
+/// 按钮被宿主自己的 SwiftUI 内容盖住：按钮属于宿主里面的某个 UIKit 子视图（导航栏、列表等），
+/// 而这次触摸被宿主（或其他子视图）接住、没有落进那个子视图。实测 ChatGPT 语音模式整页黑色背景盖住导航栏，
+/// 点左上角空白处会把看不见的“菜单”激活、打开侧栏；点语音球会激活它背后的任务行。
+private func compatOccluded(_ el: NSObject, host: UIView, hitView: UIView?) -> Bool {
+    guard let hit = hitView, let owner = compatOwningView(el), owner !== host,
+          owner.isDescendant(of: host) else { return false }
+    return !hit.isDescendant(of: owner)
+}
+
+private func compatTapFallbackFire(host: UIView, window: UIWindow, point: CGPoint, hitView: UIView?) {
     let sp = window.convert(point, to: nil)
     // 只在触点所属的宿主视图里找：搜整个窗口会找到被模态页遮住的下层按钮（实测误找到详情页背后的卡片）
     guard let (el, _, _) = compatButtonAt(sp, in: compatCollectButtons(in: host)) else { return }
+    if !CompatSwitch.off("tapocclusion"), compatOccluded(el, host: host, hitView: hitView) {
+        compatTapNoteSkip(point, el)
+        return
+    }
     compatTapNoteLine("未响应", point, el, el.accessibilityActivate())
+}
+
+private func compatTapNoteSkip(_ point: CGPoint, _ el: NSObject) {
+    let t = compatTapTracker
+    guard t.notes < 30 else { return }
+    t.notes += 1
+    let label = (el.accessibilityLabel ?? "").prefix(30)
+    let line = "[iOS16Compat] 点击兜底：(\(Int(point.x)),\(Int(point.y)))「\(label)」被页面内容遮挡，不激活"
+    line.withCString { compatTapNote($0) }
 }
 
 private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool) {
@@ -179,6 +218,7 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
             t.tracking = true
             t.pendingTab = nil
             t.host = compatHandledByUIKit(touch.view) ? nil : compatNearestHostingView(touch.view)
+            t.hitView = touch.view
             t.inScroll = false
             t.inSheet = false
             var sv: UIView? = touch.view
@@ -242,13 +282,14 @@ private func compatTapHandle(_ window: UIWindow, _ event: UIEvent, before: Bool)
         let duration = touch.timestamp - t.startTime
         guard moved < 10, duration < 0.6, let host = t.host else { t.tracking = false; return }
         // SwiftUI 识别器可能在抬起事件处理完后才判定失败，延迟一点再看
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak host, weak window] in
+        let hitView = t.hitView
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak host, weak window, weak hitView] in
             let t = compatTapTracker
             guard t.tracking, t.touch == nil else { return }  // 期间已开始新的触摸
             t.tracking = false
             guard let host, let window, host.window === window else { return }
             if t.swiftUIFailed && !t.recognized {
-                compatTapFallbackFire(host: host, window: window, point: p)
+                compatTapFallbackFire(host: host, window: window, point: p, hitView: hitView)
             }
         }
     case .cancelled:
